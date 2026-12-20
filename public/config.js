@@ -3,5 +3,5 @@
 // When deploying frontend on Vercel, replace with your Render backend URL (NO trailing slash), e.g.:
 //   API_BASE: 'https://bpl-cricket-backend.onrender.com'
 window.BPL_CONFIG = {
-  API_BASE: ''
+  API_BASE: 'https://bpl-score.onrender.com'
 };
