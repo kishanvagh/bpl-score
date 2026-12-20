@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>BPL Turf Cricket Tournament — Live Scores & Admin</title>
+  <meta name="description" content="Live scorecard, points table, NRR, match history, and admin scoring panel for BPL Turf Cricket Tournament." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1926'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%2310b981'/%3E%3Cpath d='M20 22c7 8 17 12 24 20M22 44c8-7 12-17 20-24' stroke='%2307111a' stroke-width='3.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#view/live" id="brandHomeLink">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="20" height="20" fill="none">
+            <circle cx="18" cy="18" r="14" stroke="currentColor" stroke-width="2.5"/>
+            <path d="M9.5 11.5C15 17 21 19 26.5 24.5M11.5 26.5C17 21 19 15 24.5 9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title" id="headerTournamentName">BPL 2026</span>
+          <span class="brand-sub" id="headerTournamentSub">Turf Cricket Arena</span>
+        </div>
+      </a>
+
+      <div class="topbar-right">
+        <div class="sync-pill" id="syncPill" title="Live sync status">
+          <span class="sync-dot"></span>
+          <span class="sync-label">Live</span>
+        </div>
+
+        <div class="panel-switcher" role="tablist" aria-label="Panel Switcher">
+          <button type="button" class="panel-btn active" id="switchViewBtn" data-panel="view">
+            <span>View</span>
+          </button>
+          <button type="button" class="panel-btn" id="switchAdminBtn" data-panel="admin">
+            <span class="panel-btn-icon" id="adminLockIcon">🔒</span>
+            <span>Admin</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Secondary Navigation Bar -->
+    <nav class="subnav" id="subnav" aria-label="Section Navigation"></nav>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="container" id="appRoot">
+    <div class="loading-shell">
+      <div class="spinner"></div>
+      <p>Loading tournament center…</p>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="footer-inner">
+      <span id="footerInfo">BPL Turf Cricket Tournament · Real-time Scoring System</span>
+      <span class="footer-meta">Powered by instant live updates</span>
+    </div>
+  </footer>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile Navigation"></nav>
+
+  <!-- Modal Container -->
+  <div class="modal-backdrop hidden" id="modalBackdrop" aria-hidden="true">
+    <div class="modal-dialog" id="modalDialog" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/config.js?v=4"></script>
+  <script type="module" src="/js/app.js?v=4"></script>
+</body>
+</html>

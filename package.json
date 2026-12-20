@@ -1,0 +1,15 @@
+{
+  "name": "bpl-turf-cricket-scoreboard",
+  "version": "2.0.0",
+  "description": "Live turf cricket tournament scoreboard, points table, match history, and admin scoring panel powered by MongoDB Atlas.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "mongodb": "^6.12.0"
+  }
+}
