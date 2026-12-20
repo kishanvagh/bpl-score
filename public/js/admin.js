@@ -5,12 +5,7 @@ import {
   getTeamById,
   getTeamShort
 } from './engine.js';
-import { esc } from './views.js';
-
-function teamAvatar(team, size = 'sm') {
-  const bg = team?.color || '#10b981';
-  return `<span class="team-avatar ${size}" style="background:${esc(bg)}">${esc(getTeamShort(team))}</span>`;
-}
+import { esc, playerAvatar, renderBallPills, teamAvatar } from './views.js';
 
 export function renderAdminLogin(store) {
   return `
@@ -216,8 +211,11 @@ export function renderAdminScorer(state, ui) {
                 <span>Striker *</span>
                 <span>${striker ? `${striker.fours}×4 · ${striker.sixes}×6` : ''}</span>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px;">
-                <strong>${striker ? esc(striker.name) : '—'}</strong>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;gap:8px;">
+                <div class="player-cell">
+                  ${striker ? playerAvatar(striker.photo, striker.name, 'sm') : ''}
+                  <strong>${striker ? esc(striker.name) : '—'}</strong>
+                </div>
                 <span class="tabular" style="font-family:var(--font-display);font-weight:800;">${striker ? `${striker.runs} (${striker.balls})` : '0 (0)'}</span>
               </div>
             </div>
@@ -227,16 +225,22 @@ export function renderAdminScorer(state, ui) {
                 <span>Non-Striker</span>
                 <span>${nonStriker ? `${nonStriker.fours}×4 · ${nonStriker.sixes}×6` : ''}</span>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px;">
-                <strong>${nonStriker ? esc(nonStriker.name) : '—'}</strong>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;gap:8px;">
+                <div class="player-cell">
+                  ${nonStriker ? playerAvatar(nonStriker.photo, nonStriker.name, 'sm') : ''}
+                  <strong>${nonStriker ? esc(nonStriker.name) : '—'}</strong>
+                </div>
                 <span class="tabular" style="font-family:var(--font-display);font-weight:800;">${nonStriker ? `${nonStriker.runs} (${nonStriker.balls})` : '0 (0)'}</span>
               </div>
             </div>
 
             <div class="crease-box" style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-              <div>
-                <div style="font-size:0.7rem;color:var(--text-2);font-weight:700;text-transform:uppercase;">Current Bowler</div>
-                <strong style="font-size:0.98rem;">${bowler ? esc(bowler.name) : 'Select bowler →'}</strong>
+              <div class="player-cell">
+                ${bowler ? playerAvatar(bowler.photo, bowler.name, 'sm') : ''}
+                <div>
+                  <div style="font-size:0.7rem;color:var(--text-2);font-weight:700;text-transform:uppercase;">Current Bowler</div>
+                  <strong style="font-size:0.98rem;">${bowler ? esc(bowler.name) : 'Select bowler →'}</strong>
+                </div>
               </div>
               <div class="tabular" style="font-family:var(--font-display);font-weight:700;font-size:0.95rem;color:var(--sky);">
                 ${bowler ? `${esc(bowler.oversText)} - ${bowler.maidens} - ${bowler.runs} - ${bowler.wickets} (Econ ${formatRate(bowler.econ)})` : '—'}
@@ -249,7 +253,7 @@ export function renderAdminScorer(state, ui) {
             <div class="ball-strip">
               ${
                 recent.length
-                  ? recent.slice(-10).map((b) => `<span class="ball-pill ${esc(b.kind)}">${esc(b.label)}</span>`).join('')
+                  ? renderBallPills(recent.slice(-12), true)
                   : `<span style="color:var(--text-3);font-size:0.8rem;">Tap a run button below to record the first ball.</span>`
               }
             </div>
@@ -399,6 +403,10 @@ export function renderAdminTeams(state) {
                        <option value="Bowler">Bowler</option>
                        <option value="WK">WK</option>
                      </select>
+                     <label class="btn btn-secondary btn-sm quick-photo-btn" title="Optional Player Photo">
+                       <span class="quick-photo-label">📷 Photo</span>
+                       <input type="file" name="playerPhotoFile" accept="image/*" hidden />
+                     </label>
                      <button type="submit" class="btn btn-primary btn-sm">+ Add</button>
                    </form>
 
@@ -409,7 +417,10 @@ export function renderAdminTeams(state) {
                              .map(
                                (p) => `
                                <div class="player-chip">
-                                 <span><strong>${esc(p.name)}</strong>${t.captain === p.name ? ' <span style="color:var(--gold-bright);font-size:0.72rem;">(C)</span>' : ''} <span style="color:var(--text-3);font-size:0.75rem;">· ${esc(p.role || 'Player')}</span></span>
+                                 <div class="player-cell">
+                                   ${playerAvatar(p.photo, p.name, 'sm')}
+                                   <span><strong>${esc(p.name)}</strong>${t.captain === p.name ? ' <span style="color:var(--gold);font-size:0.72rem;">(C)</span>' : ''} <span style="color:var(--text-3);font-size:0.75rem;">· ${esc(p.role || 'Player')}</span></span>
+                                 </div>
                                  <div style="display:flex;gap:5px;">
                                    <button type="button" class="btn btn-ghost btn-sm" style="padding:3px 7px;" data-edit-player="${esc(t.id)}:${esc(p.id)}">Edit</button>
                                    <button type="button" class="btn btn-danger btn-sm" style="padding:3px 7px;" data-delete-player="${esc(t.id)}:${esc(p.id)}">×</button>

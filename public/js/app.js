@@ -62,6 +62,30 @@ function toast(msg, type = 'ok') {
   }, 2900);
 }
 
+function compressImageFile(file, size = 144) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function openModal(title, bodyHtml, onBind = null) {
   const backdrop = document.getElementById('modalBackdrop');
   const dialog = document.getElementById('modalDialog');
@@ -387,17 +411,33 @@ function bindAdminEvents(root) {
 
   // Quick Add Player
   root.querySelectorAll('.quick-add-player-form').forEach((form) => {
+    let pendingPhoto = '';
+    const fileInput = form.querySelector('input[name="playerPhotoFile"]');
+    const photoLabel = form.querySelector('.quick-photo-label');
+    fileInput?.addEventListener('change', async () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      try {
+        pendingPhoto = await compressImageFile(f, 128);
+        if (photoLabel) photoLabel.textContent = '✓ Photo';
+      } catch (err) {
+        toast(err.message || 'Could not load photo', 'error');
+      }
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const teamId = form.dataset.teamId;
       const name = form.playerName.value.trim();
       const role = form.playerRole.value;
       if (!name) return;
+      const photoToSave = pendingPhoto;
+      pendingPhoto = '';
       await mutateState((next) => {
         const team = next.teams.find((t) => t.id === teamId);
         if (!team) return;
         if (!Array.isArray(team.players)) team.players = [];
-        team.players.push({ id: uid('p'), name, role });
+        team.players.push({ id: uid('p'), name, role, photo: photoToSave });
       }, `Added ${name}`);
       const nextInput = document.querySelector(`.quick-add-player-form[data-team-id="${teamId}"] input[name="playerName"]`);
       if (nextInput) {
@@ -575,6 +615,7 @@ async function applyBall(matchId, payload) {
 function openTeamModal(teamId) {
   const existing = teamId ? getTeamById(store.state, teamId) : null;
   const color = existing?.color || TEAM_COLORS[(store.state.teams?.length || 0) % TEAM_COLORS.length];
+  let logoData = existing?.logo || '';
 
   openModal(
     existing ? `Edit Team — ${existing.name}` : 'Add New Team',
@@ -600,12 +641,24 @@ function openTeamModal(teamId) {
           <input class="input" name="captain" value="${esc(existing?.captain || '')}" placeholder="Team Captain" />
         </div>
         <div class="form-group full">
+          <label class="form-label">Team Logo (Upload or Image URL)</label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <img id="teamLogoPreview" src="${esc(logoData)}" alt="Logo preview" class="team-avatar team-logo-img ${logoData ? '' : 'hidden'}" />
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              📁 Upload Logo
+              <input type="file" id="teamLogoFile" accept="image/*" hidden />
+            </label>
+            <input class="input" name="logoUrl" id="teamLogoUrl" value="${esc(logoData.startsWith('data:') ? '' : logoData)}" placeholder="or paste logo URL" style="flex:1;min-width:160px;" />
+            <button type="button" class="btn btn-ghost btn-sm ${logoData ? '' : 'hidden'}" id="clearTeamLogoBtn">Remove</button>
+          </div>
+        </div>
+        <div class="form-group full">
           <label class="form-label">Team Accent Color</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
             ${TEAM_COLORS.map(
               (c) => `<label style="cursor:pointer;position:relative;display:inline-flex;">
                 <input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''} style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;" />
-                <span class="color-swatch" data-swatch="${c}" style="display:inline-block;width:28px;height:28px;border-radius:8px;background:${c};border:3px solid ${c === color ? '#fff' : 'transparent'};"></span>
+                <span class="color-swatch" data-swatch="${c}" style="display:inline-block;width:28px;height:28px;border-radius:8px;background:${c};border:3px solid ${c === color ? '#009270' : 'transparent'};"></span>
               </label>`
             ).join('')}
           </div>
@@ -618,10 +671,49 @@ function openTeamModal(teamId) {
     `,
     (dialog) => {
       dialog.querySelector('#cancelModalBtn').addEventListener('click', closeModal);
+      const preview = dialog.querySelector('#teamLogoPreview');
+      const urlInput = dialog.querySelector('#teamLogoUrl');
+      const fileInput = dialog.querySelector('#teamLogoFile');
+      const clearBtn = dialog.querySelector('#clearTeamLogoBtn');
+
+      const syncPreview = (src) => {
+        logoData = src;
+        if (src) {
+          preview.src = src;
+          preview.classList.remove('hidden');
+          clearBtn.classList.remove('hidden');
+        } else {
+          preview.classList.add('hidden');
+          clearBtn.classList.add('hidden');
+        }
+      };
+
+      fileInput?.addEventListener('change', async () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        try {
+          const dataUrl = await compressImageFile(f, 144);
+          urlInput.value = '';
+          syncPreview(dataUrl);
+        } catch (err) {
+          toast(err.message || 'Invalid image', 'error');
+        }
+      });
+
+      urlInput?.addEventListener('input', () => {
+        syncPreview(urlInput.value.trim());
+      });
+
+      clearBtn?.addEventListener('click', () => {
+        urlInput.value = '';
+        fileInput.value = '';
+        syncPreview('');
+      });
+
       dialog.querySelectorAll('.color-swatch').forEach((sw) => {
         sw.addEventListener('click', () => {
           dialog.querySelectorAll('.color-swatch').forEach((s) => (s.style.borderColor = 'transparent'));
-          sw.style.borderColor = '#fff';
+          sw.style.borderColor = '#009270';
         });
       });
       dialog.querySelector('#teamForm').addEventListener('submit', (e) => {
@@ -640,6 +732,7 @@ function openTeamModal(teamId) {
               t.group = f.group.value;
               t.captain = f.captain.value.trim();
               t.color = chosenColor;
+              t.logo = logoData;
             }
           } else {
             next.teams.push({
@@ -649,6 +742,7 @@ function openTeamModal(teamId) {
               group: f.group.value,
               captain: f.captain.value.trim(),
               color: chosenColor,
+              logo: logoData,
               players: []
             });
           }
@@ -663,6 +757,8 @@ function openPlayerModal(teamId, playerId) {
   const team = getTeamById(store.state, teamId);
   const player = team?.players?.find((p) => p.id === playerId);
   if (!player) return;
+  let photoData = player.photo || '';
+
   openModal(
     `Edit Player — ${team.name}`,
     `
@@ -678,6 +774,18 @@ function openPlayerModal(teamId, playerId) {
           </select>
         </div>
         <div class="form-group full">
+          <label class="form-label">Player Photo (Upload or Image URL)</label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <img id="playerPhotoPreview" src="${esc(photoData)}" alt="Player photo" class="player-avatar lg ${photoData ? '' : 'hidden'}" />
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              📷 Upload Photo
+              <input type="file" id="playerPhotoFile" accept="image/*" hidden />
+            </label>
+            <input class="input" name="photoUrl" id="playerPhotoUrl" value="${esc(photoData.startsWith('data:') ? '' : photoData)}" placeholder="or paste photo URL" style="flex:1;min-width:150px;" />
+            <button type="button" class="btn btn-ghost btn-sm ${photoData ? '' : 'hidden'}" id="clearPlayerPhotoBtn">Remove</button>
+          </div>
+        </div>
+        <div class="form-group full">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.86rem;">
             <input type="checkbox" name="isCaptain" ${team.captain === player.name ? 'checked' : ''} />
             Set as Team Captain
@@ -691,6 +799,45 @@ function openPlayerModal(teamId, playerId) {
     `,
     (dialog) => {
       dialog.querySelector('#cancelModalBtn').addEventListener('click', closeModal);
+      const preview = dialog.querySelector('#playerPhotoPreview');
+      const urlInput = dialog.querySelector('#playerPhotoUrl');
+      const fileInput = dialog.querySelector('#playerPhotoFile');
+      const clearBtn = dialog.querySelector('#clearPlayerPhotoBtn');
+
+      const syncPreview = (src) => {
+        photoData = src;
+        if (src) {
+          preview.src = src;
+          preview.classList.remove('hidden');
+          clearBtn.classList.remove('hidden');
+        } else {
+          preview.classList.add('hidden');
+          clearBtn.classList.add('hidden');
+        }
+      };
+
+      fileInput?.addEventListener('change', async () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        try {
+          const dataUrl = await compressImageFile(f, 128);
+          urlInput.value = '';
+          syncPreview(dataUrl);
+        } catch (err) {
+          toast(err.message || 'Invalid image', 'error');
+        }
+      });
+
+      urlInput?.addEventListener('input', () => {
+        syncPreview(urlInput.value.trim());
+      });
+
+      clearBtn?.addEventListener('click', () => {
+        urlInput.value = '';
+        fileInput.value = '';
+        syncPreview('');
+      });
+
       dialog.querySelector('#playerForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
@@ -700,6 +847,7 @@ function openPlayerModal(teamId, playerId) {
           if (!p) return;
           p.name = f.name.value.trim();
           p.role = f.role.value;
+          p.photo = photoData;
           if (f.isCaptain.checked) t.captain = p.name;
           else if (t.captain === player.name) t.captain = '';
         }, 'Player updated');

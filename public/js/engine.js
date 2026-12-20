@@ -240,6 +240,7 @@ export function computeInnings(innings, match, state, targetRuns = null) {
       const entry = {
         playerId,
         name: p ? p.name : getPlayerName(state, playerId),
+        photo: p?.photo || '',
         runs: 0,
         balls: 0,
         fours: 0,
@@ -264,6 +265,7 @@ export function computeInnings(innings, match, state, targetRuns = null) {
       const entry = {
         playerId,
         name: p ? p.name : getPlayerName(state, playerId),
+        photo: p?.photo || '',
         legalBalls: 0,
         oversText: '0.0',
         maidens: 0,
@@ -290,6 +292,7 @@ export function computeInnings(innings, match, state, targetRuns = null) {
   const extras = { total: 0, wide: 0, noball: 0, bye: 0, legbye: 0 };
   const fow = [];
   const overSummaries = [];
+  const timelineBalls = [];
   let currentOver = { overNum: 1, bowlerId: innings.openingBowlerId || null, bowlerName: getPlayerName(state, innings.openingBowlerId), runs: 0, wickets: 0, legalCount: 0, bowlerRunsThisOver: 0, balls: [] };
   let partnership = { runs: 0, balls: 0 };
   let freeHitNext = false;
@@ -379,16 +382,20 @@ export function computeInnings(innings, match, state, targetRuns = null) {
       currentOver.legalCount += 1;
     }
 
-    currentOver.balls.push({
+    const ballPill = {
       id: ball.id,
       label: getBallLabel(ball),
       kind: getBallKind(ball),
       runs: ballTotal,
       isLegal,
+      overNum: currentOver.overNum,
+      overEnded: isLegal && currentOver.legalCount === 6,
       bowlerId: ball.bowlerId,
       strikerId: ball.strikerId,
       commentary: ball.commentary || ''
-    });
+    };
+    currentOver.balls.push(ballPill);
+    timelineBalls.push(ballPill);
 
     // Wicket handling
     if (ball.isWicket) {
@@ -486,13 +493,7 @@ export function computeInnings(innings, match, state, targetRuns = null) {
   const needsNewBowler = !isAllOut && !isOversComplete && !isTargetReached && !innings.isCompleted && overJustEnded && !innings.bowlerId;
 
   const allOvers = currentOver.balls.length > 0 ? [...overSummaries, currentOver] : overSummaries;
-  const recentBalls = balls.slice(-18).map((ball) => ({
-    id: ball.id,
-    label: getBallLabel(ball),
-    kind: getBallKind(ball),
-    runs: getBallTotalRuns(ball),
-    commentary: ball.commentary || ''
-  }));
+  const recentBalls = timelineBalls.slice(-24);
 
   return {
     manualMode: false,
@@ -915,6 +916,7 @@ export function computeTournamentStats(state) {
           batting.set(key, {
             playerId: b.playerId,
             name: b.name,
+            photo: b.photo || '',
             team: inn.battingTeam,
             innings: 0,
             runs: 0,
@@ -942,6 +944,7 @@ export function computeTournamentStats(state) {
           bowling.set(key, {
             playerId: bw.playerId,
             name: bw.name,
+            photo: bw.photo || '',
             team: inn.bowlingTeam,
             innings: 0,
             legalBalls: 0,
