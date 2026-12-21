@@ -121,7 +121,7 @@ export function renderAdminScorer(state, ui) {
             ? `<select class="select" id="scorerMatchPicker" style="width:auto;padding:5px 10px;font-size:0.8rem;">
                  ${matches
                    .filter((m) => m.status === 'live')
-                   .map((m) => `<option value="${esc(m.id)}" ${m.id === activeMatch.id ? 'selected' : ''}>M${m.matchNumber}: ${esc(getTeamShort(getTeamById(state, m.teamAId)))} vs ${esc(getTeamShort(getTeamById(state, m.teamBId)))}</option>`)
+                   .map((m) => `<option value="${esc(m.id)}" ${m.id === activeMatch.id ? 'selected' : ''}>M${m.matchNumber}: ${esc(getTeamById(state, m.teamAId)?.name || 'Team A')} vs ${esc(getTeamById(state, m.teamBId)?.name || 'Team B')}</option>`)
                    .join('')}
                </select>`
             : ''
@@ -176,21 +176,21 @@ export function renderAdminScorer(state, ui) {
 
     <div class="scorer-layout">
       <!-- LEFT COLUMN: Scoreboard + Keypad -->
-      <div>
+      <div class="scorer-col">
         <div class="scorer-banner">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-            <div style="display:flex;align-items:center;gap:10px;">
+          <div class="scorer-banner-top">
+            <div class="scorer-team-block">
               ${teamAvatar(inn?.battingTeam, 'lg')}
-              <div>
+              <div style="min-width:0;">
                 <div style="font-size:0.74rem;color:var(--emerald-bright);text-transform:uppercase;font-weight:700;letter-spacing:0.06em;">
                   ${innIdx === 0 ? '1st Innings Batting' : '2nd Innings Chase'}
                 </div>
-                <div style="font-family:var(--font-display);font-size:1.25rem;font-weight:800;">${esc(inn?.battingTeam?.name || 'Batting Team')}</div>
+                <div class="scorer-team-name">${esc(inn?.battingTeam?.name || 'Batting Team')}</div>
               </div>
             </div>
-            <div style="text-align:right;">
+            <div class="scorer-score-block">
               <div class="scorer-big-score">${inn ? `${inn.totalRuns}/${inn.wickets}` : '0/0'}</div>
-              <div style="font-size:0.86rem;color:var(--text-2);font-weight:600;">
+              <div style="font-size:0.84rem;color:var(--text-2);font-weight:600;white-space:nowrap;">
                 ${inn ? `${esc(inn.oversText)} / ${esc(inn.maxOvers)} ov · CRR ${formatRate(inn.crr)}` : ''}
               </div>
             </div>
@@ -295,14 +295,14 @@ export function renderAdminScorer(state, ui) {
       </div>
 
       <!-- RIGHT COLUMN: Quick Live Scorecard -->
-      <div style="display:flex;flex-direction:column;gap:14px;">
+      <div class="scorer-col" style="display:flex;flex-direction:column;gap:14px;">
         <div class="card card-compact">
           <div class="card-header" style="margin-bottom:8px;">
             <h3 class="card-title" style="font-size:0.95rem;">Batting Card</h3>
             <span style="font-size:0.74rem;color:var(--text-2);">${esc(inn?.battingTeam?.name || '')}</span>
           </div>
           <div class="table-wrap">
-            <table class="data-table" style="min-width:260px;font-size:0.82rem;">
+            <table class="data-table scorecard-table" style="font-size:0.82rem;">
               <thead>
                 <tr><th>Batter</th><th class="num">R</th><th class="num">B</th><th class="num">4s</th><th class="num">6s</th><th class="num">SR</th></tr>
               </thead>
@@ -334,7 +334,7 @@ export function renderAdminScorer(state, ui) {
             <span style="font-size:0.74rem;color:var(--text-2);">${esc(inn?.bowlingTeam?.name || '')}</span>
           </div>
           <div class="table-wrap">
-            <table class="data-table" style="min-width:260px;font-size:0.82rem;">
+            <table class="data-table scorecard-table" style="font-size:0.82rem;">
               <thead>
                 <tr><th>Bowler</th><th class="num">O</th><th class="num">R</th><th class="num">W</th><th class="num">Econ</th></tr>
               </thead>
@@ -443,13 +443,45 @@ export function renderAdminTeams(state) {
 export function renderAdminMatches(state) {
   const matches = [...(state.matches || [])].sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
 
+  const renderActionButtons = (m, fullClass = '') => `
+    ${m.status === 'upcoming' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-start-match="${esc(m.id)}">▶ Start</button>` : ''}
+    ${m.status === 'live' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-score-match="${esc(m.id)}">Score Live</button>` : ''}
+    ${m.status === 'completed' ? `<button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁 View</button>` : ''}
+    <button type="button" class="btn btn-secondary btn-sm" data-open-manual="${esc(m.id)}" title="Manual Scorecard">Card</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-edit-match="${esc(m.id)}" title="Edit Match">✏️</button>
+    <button type="button" class="btn btn-danger btn-sm" data-delete-match="${esc(m.id)}" title="Delete Match">🗑</button>
+  `;
+
+  const matchMetaRows = matches.map((m) => {
+    const sum = getMatchSummary(m, state);
+    const scoreFor = (teamId) => {
+      if (sum.inn1 && sum.inn1.battingTeamId === teamId) {
+        return `${sum.inn1.totalRuns}/${sum.inn1.wickets} <small>(${esc(sum.inn1.oversText)})</small>`;
+      }
+      if (sum.inn2 && sum.inn2.battingTeamId === teamId) {
+        return `${sum.inn2.totalRuns}/${sum.inn2.wickets} <small>(${esc(sum.inn2.oversText)})</small>`;
+      }
+      return '';
+    };
+    const scoreText = sum.inn1
+      ? `${sum.inn1.battingTeam?.name || 'Team 1'} ${sum.inn1.totalRuns}/${sum.inn1.wickets}${sum.inn2 ? ` vs ${sum.inn2.battingTeam?.name || 'Team 2'} ${sum.inn2.totalRuns}/${sum.inn2.wickets}` : ''}`
+      : m.dateTime || '—';
+    const badgeHtml =
+      m.status === 'live'
+        ? `<span class="badge badge-live">Live</span>`
+        : m.status === 'completed'
+        ? `<span class="badge badge-completed">Done</span>`
+        : `<span class="badge badge-upcoming">Upcoming</span>`;
+    return { m, sum, scoreFor, scoreText, badgeHtml };
+  });
+
   return `
     <div class="section-header">
       <div>
         <h1 class="section-title">Schedule & Start Matches</h1>
         <p class="section-sub">Create matches, auto-generate your 13-match fixture list, set overs, start live scoring, or manually update any scorecard.</p>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div class="admin-header-actions">
         <button type="button" class="btn btn-secondary" data-admin-action="generate-fixtures">⚡ Auto-Generate 13 Matches</button>
         <button type="button" class="btn btn-primary" data-admin-action="new-match">+ New Match</button>
       </div>
@@ -457,65 +489,107 @@ export function renderAdminMatches(state) {
 
     ${
       matches.length
-        ? `<div class="card">
-             <div class="table-wrap">
-               <table class="data-table">
-                 <thead>
-                   <tr>
-                     <th>#</th>
-                     <th>Fixture</th>
-                     <th>Stage / Overs</th>
-                     <th>Status</th>
-                     <th>Result / Score</th>
-                     <th class="num">Actions</th>
-                   </tr>
-                 </thead>
-                 <tbody>
-                   ${matches
-                     .map((m) => {
-                       const sum = getMatchSummary(m, state);
-                       const scoreText = sum.inn1
-                         ? `${getTeamShort(sum.inn1.battingTeam)} ${sum.inn1.totalRuns}/${sum.inn1.wickets}${sum.inn2 ? ` vs ${getTeamShort(sum.inn2.battingTeam)} ${sum.inn2.totalRuns}/${sum.inn2.wickets}` : ''}`
-                         : m.dateTime || '—';
-                       return `
-                         <tr>
-                           <td><strong>M${esc(m.matchNumber)}</strong></td>
-                           <td>
-                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                               ${teamAvatar(sum.teamA, 'sm')} <strong>${esc(sum.teamA?.name || 'TBD')}</strong>
-                               <span style="color:var(--text-3);font-size:0.78rem;">vs</span>
-                               ${teamAvatar(sum.teamB, 'sm')} <strong>${esc(sum.teamB?.name || 'TBD')}</strong>
-                             </div>
-                           </td>
-                           <td>
-                             <strong>${esc(m.label || m.stage)}</strong>
-                             <span class="dismissal-text">${esc(m.overs)} ov · max ${esc(m.maxWickets || 6)} wkts</span>
-                           </td>
-                           <td>
-                             ${m.status === 'live' ? `<span class="badge badge-live">Live</span>` : m.status === 'completed' ? `<span class="badge badge-completed">Done</span>` : `<span class="badge badge-upcoming">Upcoming</span>`}
-                           </td>
-                           <td style="font-size:0.82rem;">
-                             <strong>${esc(scoreText)}</strong>
-                             ${m.resultText ? `<span class="dismissal-text" style="color:var(--emerald-bright);">${esc(m.resultText)}</span>` : ''}
-                           </td>
-                           <td class="num">
-                             <div style="display:inline-flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
-                               ${m.status === 'upcoming' ? `<button type="button" class="btn btn-primary btn-sm" data-start-match="${esc(m.id)}">▶ Start</button>` : ''}
-                               ${m.status === 'live' ? `<button type="button" class="btn btn-primary btn-sm" data-score-match="${esc(m.id)}">Score Live</button>` : ''}
-                               ${m.status === 'completed' ? `<button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁</button>` : ''}
-                               <button type="button" class="btn btn-secondary btn-sm" data-open-manual="${esc(m.id)}" title="Manual Scorecard">Card</button>
-                               <button type="button" class="btn btn-ghost btn-sm" data-edit-match="${esc(m.id)}" title="Edit Match">✏️</button>
-                               <button type="button" class="btn btn-danger btn-sm" data-delete-match="${esc(m.id)}" title="Delete Match">🗑</button>
-                             </div>
-                           </td>
-                         </tr>
-                       `;
-                     })
-                     .join('')}
-                 </tbody>
-               </table>
-             </div>
-           </div>`
+        ? `
+          <!-- Desktop Table View -->
+          <div class="card admin-matches-desktop">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Fixture</th>
+                    <th>Stage / Overs</th>
+                    <th>Status</th>
+                    <th>Result / Score</th>
+                    <th class="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${matchMetaRows
+                    .map(
+                      ({ m, sum, scoreText, badgeHtml }) => `
+                        <tr>
+                          <td><strong>M${esc(m.matchNumber)}</strong></td>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              ${teamAvatar(sum.teamA, 'sm')} <strong>${esc(sum.teamA?.name || 'TBD')}</strong>
+                              <span style="color:var(--text-3);font-size:0.78rem;">vs</span>
+                              ${teamAvatar(sum.teamB, 'sm')} <strong>${esc(sum.teamB?.name || 'TBD')}</strong>
+                            </div>
+                          </td>
+                          <td>
+                            <strong>${esc(m.label || m.stage)}</strong>
+                            <span class="dismissal-text">${esc(m.overs)} ov · max ${esc(m.maxWickets || 6)} wkts</span>
+                          </td>
+                          <td>${badgeHtml}</td>
+                          <td style="font-size:0.82rem;">
+                            <strong>${esc(scoreText)}</strong>
+                            ${m.resultText ? `<span class="dismissal-text" style="color:var(--emerald-bright);">${esc(m.resultText)}</span>` : ''}
+                          </td>
+                          <td class="num">
+                            <div style="display:inline-flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
+                              ${renderActionButtons(m)}
+                            </div>
+                          </td>
+                        </tr>
+                      `
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Mobile Card View (no horizontal scroll or overlapping columns) -->
+          <div class="admin-matches-mobile">
+            ${matchMetaRows
+              .map(
+                ({ m, sum, scoreFor, badgeHtml }) => `
+                  <article class="admin-match-card ${m.status === 'live' ? 'is-live' : ''}">
+                    <div class="admin-mc-head">
+                      <div class="admin-mc-meta">
+                        <strong>M${esc(m.matchNumber)}</strong>
+                        <span>· ${esc(m.label || m.stage || 'League')}</span>
+                        <span>· ${esc(m.overs)} ov</span>
+                        <span>· max ${esc(m.maxWickets || 6)} wkts</span>
+                      </div>
+                      ${badgeHtml}
+                    </div>
+
+                    <div class="admin-mc-teams">
+                      <div class="admin-mc-team-row">
+                        <div class="admin-mc-team-left">
+                          ${teamAvatar(sum.teamA, 'sm')}
+                          <span class="admin-mc-team-name">${esc(sum.teamA?.name || 'TBD')}</span>
+                        </div>
+                        <span class="admin-mc-score tabular">${scoreFor(m.teamAId) || ''}</span>
+                      </div>
+                      <div class="admin-mc-team-row">
+                        <div class="admin-mc-team-left">
+                          ${teamAvatar(sum.teamB, 'sm')}
+                          <span class="admin-mc-team-name">${esc(sum.teamB?.name || 'TBD')}</span>
+                        </div>
+                        <span class="admin-mc-score tabular">${scoreFor(m.teamBId) || ''}</span>
+                      </div>
+                    </div>
+
+                    ${
+                      m.resultText || m.dateTime || m.venue
+                        ? `<div class="admin-mc-note ${m.resultText ? 'result' : ''}">
+                             ${m.resultText ? esc(m.resultText) : `${esc(m.dateTime || '')}${m.dateTime && m.venue ? ' · ' : ''}${esc(m.venue || '')}`}
+                           </div>`
+                        : ''
+                    }
+
+                    <div class="admin-mc-actions">
+                      ${renderActionButtons(m, 'admin-mc-primary')}
+                    </div>
+                  </article>
+                `
+              )
+              .join('')}
+          </div>
+        `
         : `<div class="empty-state"><h3>No Matches Created</h3><p>Use "Auto-Generate 13 Matches" or click "+ New Match".</p></div>`
     }
   `;

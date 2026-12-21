@@ -18,9 +18,21 @@ export function esc(val) {
     .replace(/'/g, '&#39;');
 }
 
+export function isSafeImageUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return (
+    /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed) ||
+    /^https:\/\//i.test(trimmed) ||
+    /^http:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/')
+  );
+}
+
 export function teamAvatar(team, size = '') {
-  if (team?.logo) {
-    return `<img class="team-avatar team-logo-img ${size}" src="${esc(team.logo)}" alt="${esc(team.name || 'Team')}" />`;
+  if (isSafeImageUrl(team?.logo)) {
+    return `<img class="team-avatar team-logo-img ${size}" src="${esc(team.logo)}" alt="${esc(team.name || 'Team')}" loading="lazy" decoding="async" />`;
   }
   const bg = team?.color || '#009270';
   const short = getTeamShort(team);
@@ -28,8 +40,8 @@ export function teamAvatar(team, size = '') {
 }
 
 export function playerAvatar(photo, name, size = 'sm') {
-  if (photo) {
-    return `<img class="player-avatar ${size}" src="${esc(photo)}" alt="${esc(name || 'Player')}" />`;
+  if (isSafeImageUrl(photo)) {
+    return `<img class="player-avatar ${size}" src="${esc(photo)}" alt="${esc(name || 'Player')}" loading="lazy" decoding="async" />`;
   }
   const initials = String(name || 'P')
     .trim()
@@ -212,7 +224,7 @@ function renderInningsScorecard(inn, label, isLiveCurrent) {
       </div>
 
       <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table scorecard-table">
           <thead>
             <tr>
               <th>Batter</th>
@@ -231,9 +243,9 @@ function renderInningsScorecard(inn, label, isLiveCurrent) {
               <td colspan="4"></td>
             </tr>
             <tr style="background:rgba(16,185,129,0.08);">
-              <td><strong>Total</strong><span class="dismissal-text">${inn.wickets} wickets · ${esc(inn.oversText)} overs</span></td>
-              <td class="num" style="font-family:var(--font-display);font-weight:800;font-size:1.05rem;">${inn.totalRuns}/${inn.wickets}</td>
-              <td colspan="4" class="num" style="color:var(--text-2);font-size:0.8rem;">CRR ${formatRate(inn.crr)}</td>
+              <td><strong>Total</strong><span class="dismissal-text">${inn.wickets} wkts · ${esc(inn.oversText)} ov</span></td>
+              <td class="num" style="font-family:var(--font-display);font-weight:800;font-size:0.98rem;white-space:nowrap;">${inn.totalRuns}/${inn.wickets}</td>
+              <td colspan="4" class="num" style="color:var(--text-2);font-size:0.78rem;white-space:nowrap;">CRR ${formatRate(inn.crr)}</td>
             </tr>
           </tbody>
         </table>
@@ -247,7 +259,7 @@ function renderInningsScorecard(inn, label, isLiveCurrent) {
           <h3 class="card-title">🎯 Bowling — ${esc(inn.bowlingTeam?.name || 'Bowling')}</h3>
         </div>
         <div class="table-wrap">
-          <table class="data-table" style="min-width:340px;">
+          <table class="data-table scorecard-table">
             <thead>
               <tr>
                 <th>Bowler</th>
@@ -272,7 +284,417 @@ function renderInningsScorecard(inn, label, isLiveCurrent) {
       </div>
     </div>
 
-    ${oversHtml ? `<div class="card"><div class="card-header"><h3 class="card-title">Over-by-Over Summary</h3></div>${oversHtml}</div>` : ''}
+    ${
+      oversHtml
+        ? `<div class="match-quick-links" style="margin-top:0;">
+             <button type="button" class="btn btn-secondary btn-sm" data-match-tab="overs">⏱ View Over-by-Over Timeline →</button>
+           </div>`
+        : ''
+    }
+  `;
+}
+
+function renderLiveOverviewCard(match, state) {
+  const summary = getMatchSummary(match, state);
+  const { teamA, teamB, inn1, inn2, target, rrr, statusLine } = summary;
+  const currentLiveInn = match.status === 'live' ? (match.currentInnings === 1 ? inn2 : inn1) : null;
+
+  const scoreFor = (teamId) => {
+    const inn = inn1?.battingTeamId === teamId ? inn1 : inn2?.battingTeamId === teamId ? inn2 : null;
+    if (inn) {
+      const isBat = currentLiveInn?.battingTeamId === teamId;
+      return `<span class="ov-score ${isBat ? 'active' : ''}">${inn.totalRuns}/${inn.wickets} <small>(${esc(inn.oversText)})</small></span>`;
+    }
+    return `<span class="ov-score muted">${match.status === 'upcoming' ? 'Yet to bat' : '—'}</span>`;
+  };
+
+  const striker = currentLiveInn?.batters?.find((b) => b.isStriker && b.onCrease) || null;
+  const nonStriker = currentLiveInn?.batters?.find((b) => b.isNonStriker && b.onCrease) || null;
+  const bowler = currentLiveInn?.bowlers?.find((bw) => bw.playerId === currentLiveInn.bowlerId) || null;
+  const recentBalls = currentLiveInn?.recentBalls?.slice(-6) || [];
+
+  return `
+    <article class="live-overview-card ${match.status === 'live' ? 'is-live' : ''}" data-open-match="${esc(match.id)}" role="button" tabindex="0">
+      <div class="live-ov-head">
+        <div class="live-ov-meta">
+          ${statusBadge(match)}
+          <span><strong>Match ${esc(match.matchNumber)}</strong> · ${esc(match.label || match.stage || 'League')} · ${esc(match.overs)} ov</span>
+        </div>
+        ${match.venue ? `<span class="live-ov-venue">${esc(match.venue)}</span>` : ''}
+      </div>
+
+      <div class="live-ov-teams">
+        <div class="live-ov-team-row">
+          <div class="live-ov-team-left">
+            ${teamAvatar(teamA, 'sm')}
+            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamAId ? 'batting' : ''}">${esc(teamA?.name || 'Team A')}${currentLiveInn?.battingTeamId === match.teamAId ? ' *' : ''}</span>
+          </div>
+          ${scoreFor(match.teamAId)}
+        </div>
+        <div class="live-ov-team-row">
+          <div class="live-ov-team-left">
+            ${teamAvatar(teamB, 'sm')}
+            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamBId ? 'batting' : ''}">${esc(teamB?.name || 'Team B')}${currentLiveInn?.battingTeamId === match.teamBId ? ' *' : ''}</span>
+          </div>
+          ${scoreFor(match.teamBId)}
+        </div>
+      </div>
+
+      <div class="live-ov-status">
+        <span class="live-ov-status-text">${esc(statusLine)}</span>
+        <div class="live-ov-rates">
+          ${target !== null && inn2 ? `<span>Target <strong>${target}</strong></span>` : ''}
+          ${currentLiveInn ? `<span>CRR <strong>${formatRate(currentLiveInn.crr)}</strong></span>` : ''}
+          ${rrr !== null ? `<span>RRR <strong>${formatRate(rrr)}</strong></span>` : ''}
+        </div>
+      </div>
+
+      ${
+        currentLiveInn && (striker || nonStriker || bowler)
+          ? `<div class="live-ov-crease">
+               <div class="live-ov-crease-batters">
+                 ${striker ? `<span class="crease-chip striker"><strong>${esc(striker.name)}*</strong> ${striker.runs}(${striker.balls})</span>` : ''}
+                 ${nonStriker ? `<span class="crease-chip">${esc(nonStriker.name)} ${nonStriker.runs}(${nonStriker.balls})</span>` : ''}
+               </div>
+               ${bowler ? `<span class="crease-chip bowler">🎯 ${esc(bowler.name)} <strong>${bowler.wickets}-${bowler.runs}</strong> (${esc(bowler.oversText)})</span>` : ''}
+             </div>`
+          : ''
+      }
+
+      ${
+        recentBalls.length
+          ? `<div class="ball-strip live-ov-balls">${renderBallPills(recentBalls, true)}</div>`
+          : ''
+      }
+
+      <div class="live-ov-foot">
+        <span>Live · Scorecard · Squads · Overs</span>
+        <span class="live-ov-cta">Open →</span>
+      </div>
+    </article>
+  `;
+}
+
+function renderMatchTabBar(activeTab) {
+  const tabs = [
+    { key: 'live', label: 'Live' },
+    { key: 'scorecard', label: 'Scorecard' },
+    { key: 'squads', label: 'Squads' },
+    { key: 'overs', label: 'Overs' }
+  ];
+  return `
+    <div class="match-tabs" role="tablist" aria-label="Match Details">
+      ${tabs
+        .map(
+          (t) => `<button type="button" role="tab" aria-selected="${activeTab === t.key ? 'true' : 'false'}" class="match-tab-btn ${activeTab === t.key ? 'active' : ''}" data-match-tab="${t.key}">${t.label}</button>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function renderMatchLiveTab(match, summary) {
+  const { teamA, teamB, inn1, inn2 } = summary;
+  const currentInn = match.status === 'live' ? (match.currentInnings === 1 ? inn2 : inn1) : inn2 || inn1;
+
+  if (match.status === 'upcoming' || !currentInn) {
+    return `
+      <div class="empty-state">
+        <div style="font-size:2rem;">🏏</div>
+        <h3>Match Not Started Yet</h3>
+        <p>${esc(teamA?.name || 'Team A')} vs ${esc(teamB?.name || 'Team B')} · ${esc(match.overs)} overs${match.dateTime ? ` · ${esc(match.dateTime)}` : ''}.</p>
+        <button type="button" class="btn btn-primary btn-sm" data-match-tab="squads" style="margin-top:8px;">View Squads →</button>
+      </div>
+    `;
+  }
+
+  if (match.status === 'completed') {
+    const allBat = [...(inn1?.batters || []), ...(inn2?.batters || [])].sort((a, b) => b.runs - a.runs || a.balls - b.balls).slice(0, 3);
+    const allBowl = [...(inn1?.bowlers || []), ...(inn2?.bowlers || [])].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs).slice(0, 3);
+    return `
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <h3 class="card-title">🏆 Match Summary</h3>
+          ${match.manOfTheMatch ? `<span class="badge badge-final">POTM: ${esc(match.manOfTheMatch)}</span>` : ''}
+        </div>
+        <p style="margin:0 0 12px;font-weight:700;color:var(--cb-green-dark);">${esc(summary.statusLine)}</p>
+        <div class="grid-2">
+          <div>
+            <div class="mini-section-label">Top Batters</div>
+            ${
+              allBat.length
+                ? allBat
+                    .map(
+                      (b) => `<div class="summary-stat-row">
+                        <span><strong>${esc(b.name)}</strong></span>
+                        <span class="tabular"><strong>${b.runs}</strong> (${b.balls})</span>
+                      </div>`
+                    )
+                    .join('')
+                : `<p class="muted-small">—</p>`
+            }
+          </div>
+          <div>
+            <div class="mini-section-label">Top Bowlers</div>
+            ${
+              allBowl.length
+                ? allBowl
+                    .map(
+                      (bw) => `<div class="summary-stat-row">
+                        <span><strong>${esc(bw.name)}</strong></span>
+                        <span class="tabular"><strong>${bw.wickets}/${bw.runs}</strong> (${esc(bw.oversText)})</span>
+                      </div>`
+                    )
+                    .join('')
+                : `<p class="muted-small">—</p>`
+            }
+          </div>
+        </div>
+        <div class="match-quick-links">
+          <button type="button" class="btn btn-primary btn-sm" data-match-tab="scorecard">Full Scorecard →</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-match-tab="overs">Overs Timeline →</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // Live match tab: Cricbuzz-style crease batting + current bowler + last wicket + recent overs
+  const creaseBatters = currentInn.batters.filter((b) => b.onCrease);
+  const currentBowler = currentInn.bowlers.find((bw) => bw.playerId === currentInn.bowlerId) || null;
+  const lastWicket = currentInn.fow.length ? currentInn.fow[currentInn.fow.length - 1] : null;
+  const recentOvers = currentInn.overSummaries.slice().reverse().slice(0, 3);
+
+  return `
+    ${
+      currentInn.freeHitNext
+        ? `<div class="alert-banner alert-warn"><span>⚡ <strong>FREE HIT!</strong> Next delivery cannot dismiss the batter except by Run Out.</span></div>`
+        : ''
+    }
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header" style="margin-bottom:8px;">
+        <h3 class="card-title" style="font-size:0.94rem;">🏏 Batting — ${esc(currentInn.battingTeam?.name || 'Batting')}</h3>
+        ${
+          currentInn.partnership.runs > 0 || currentInn.partnership.balls > 0
+            ? `<span class="badge badge-muted">P'ship ${currentInn.partnership.runs} (${currentInn.partnership.balls})</span>`
+            : ''
+        }
+      </div>
+      <div class="table-wrap">
+        <table class="data-table scorecard-table">
+          <thead>
+            <tr>
+              <th>Batter</th>
+              <th class="num">R</th>
+              <th class="num">B</th>
+              <th class="num">4s</th>
+              <th class="num">6s</th>
+              <th class="num">SR</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              creaseBatters.length
+                ? creaseBatters
+                    .map(
+                      (b) => `<tr>
+                        <td><span class="batter-name ${b.isStriker ? 'striker' : ''}">${esc(b.name)}${b.isStriker ? ' *' : ''}</span></td>
+                        <td class="num"><strong>${b.runs}</strong></td>
+                        <td class="num">${b.balls}</td>
+                        <td class="num">${b.fours}</td>
+                        <td class="num">${b.sixes}</td>
+                        <td class="num">${formatRate(b.sr)}</td>
+                      </tr>`
+                    )
+                    .join('')
+                : `<tr><td colspan="6" style="text-align:center;color:var(--text-3);">Waiting for batters…</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+
+      ${
+        currentBowler
+          ? `<div style="margin-top:12px;">
+               <div class="mini-section-label">Bowler — ${esc(currentInn.bowlingTeam?.name || 'Bowling')}</div>
+               <div class="table-wrap">
+                 <table class="data-table scorecard-table">
+                   <thead>
+                     <tr>
+                       <th>Bowler</th>
+                       <th class="num">O</th>
+                       <th class="num">M</th>
+                       <th class="num">R</th>
+                       <th class="num">W</th>
+                       <th class="num">Econ</th>
+                     </tr>
+                   </thead>
+                   <tbody>
+                     <tr>
+                       <td><strong>${esc(currentBowler.name)}</strong> <span class="badge badge-live" style="font-size:0.58rem;padding:1px 5px;margin-left:3px;">Live</span></td>
+                       <td class="num">${esc(currentBowler.oversText)}</td>
+                       <td class="num">${currentBowler.maidens}</td>
+                       <td class="num">${currentBowler.runs}</td>
+                       <td class="num"><strong>${currentBowler.wickets}</strong></td>
+                       <td class="num">${formatRate(currentBowler.econ)}</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>`
+          : ''
+      }
+
+      ${
+        lastWicket
+          ? `<div class="last-wicket-strip"><strong>Last Wkt:</strong> ${esc(lastWicket.playerName)} — ${lastWicket.wicketNo}-${lastWicket.runs} (${esc(lastWicket.overText)} ov)</div>`
+          : ''
+      }
+    </div>
+
+    ${
+      recentOvers.length
+        ? `<div class="card" style="margin-bottom:14px;">
+             <div class="card-header" style="margin-bottom:10px;">
+               <h3 class="card-title" style="font-size:0.94rem;">Recent Overs</h3>
+               <button type="button" class="btn btn-ghost btn-sm" data-match-tab="overs">All Overs →</button>
+             </div>
+             ${recentOvers
+               .map(
+                 (ov) => `<div class="over-row">
+                   <div class="over-num">Ov ${ov.overNum}<small>${esc(ov.bowlerName || 'Bowler')}</small></div>
+                   <div class="ball-strip">${renderBallPills(ov.balls)}</div>
+                   <div class="over-runs">${ov.runs}r${ov.wickets ? ` · ${ov.wickets}W` : ''}</div>
+                 </div>`
+               )
+               .join('')}
+           </div>`
+        : ''
+    }
+
+    <div class="match-quick-links">
+      <button type="button" class="btn btn-secondary btn-sm" data-match-tab="scorecard">📋 Full Scorecard</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-match-tab="squads">👥 Squads</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-match-tab="overs">⏱ Overs</button>
+    </div>
+  `;
+}
+
+function renderMatchSquadsTab(summary) {
+  const { teamA, teamB, inn1, inn2 } = summary;
+  const battedIds = new Set([...(inn1?.batters || []), ...(inn2?.batters || [])].map((b) => b.playerId));
+  const bowledIds = new Set([...(inn1?.bowlers || []), ...(inn2?.bowlers || [])].map((bw) => bw.playerId));
+
+  const renderTeamSquad = (team) => {
+    const players = team?.players || [];
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            ${teamAvatar(team, 'sm')}
+            <div style="min-width:0;">
+              <h3 class="card-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(team?.name || 'TBD')}</h3>
+              <span style="font-size:0.74rem;color:var(--text-2);">${players.length} players${team?.group ? ` · Group ${esc(team.group)}` : ''}</span>
+            </div>
+          </div>
+        </div>
+        ${
+          players.length
+            ? players
+                .map((p) => {
+                  const tags = [];
+                  if (battedIds.has(p.id)) tags.push('Bat');
+                  if (bowledIds.has(p.id)) tags.push('Bowl');
+                  return `<div class="squad-row">
+                    <div class="player-cell">
+                      ${playerAvatar(p.photo, p.name, 'sm')}
+                      <div style="min-width:0;">
+                        <div class="squad-player-name">${esc(p.name)}${team?.captain === p.name ? ' <span class="captain-tag">(C)</span>' : ''}</div>
+                        <div class="squad-player-role">${esc(p.role || 'Player')}</div>
+                      </div>
+                    </div>
+                    ${tags.length ? `<span class="badge badge-muted" style="font-size:0.62rem;">${tags.join(' · ')}</span>` : ''}
+                  </div>`;
+                })
+                .join('')
+            : `<p style="color:var(--text-3);font-size:0.84rem;text-align:center;margin:10px 0;">No players added yet.</p>`
+        }
+      </div>
+    `;
+  };
+
+  return `<div class="grid-2">${renderTeamSquad(teamA)}${renderTeamSquad(teamB)}</div>`;
+}
+
+function renderMatchOversTab(match, summary, ui) {
+  const { inn1, inn2 } = summary;
+  if (!inn1 && !inn2) {
+    return `<div class="empty-state"><p>No overs bowled yet.</p></div>`;
+  }
+
+  const activeInnIdx = ui.scorecardInnings === 1 && inn2 ? 1 : inn2 && match.status === 'live' && ui.scorecardInnings === null ? 1 : 0;
+  const activeInn = activeInnIdx === 1 ? inn2 : inn1;
+  const overs = activeInn?.overSummaries || [];
+
+  // Compute cumulative score after each over in chronological order, then display newest first
+  let cumRuns = 0;
+  let cumWkts = 0;
+  const enriched = overs.map((ov) => {
+    cumRuns += Number(ov.runs) || 0;
+    cumWkts += Number(ov.wickets) || 0;
+    return { ...ov, cumRuns, cumWkts };
+  });
+
+  return `
+    ${
+      inn1 || inn2
+        ? `<div class="filter-pills" style="margin-bottom:12px;">
+             ${
+               inn1
+                 ? `<button type="button" class="filter-pill ${activeInnIdx === 0 ? 'active' : ''}" data-sc-inn="0">
+                      1st Inn · ${esc(inn1.battingTeam?.name || 'Team')} (${inn1.totalRuns}/${inn1.wickets})
+                    </button>`
+                 : ''
+             }
+             ${
+               inn2
+                 ? `<button type="button" class="filter-pill ${activeInnIdx === 1 ? 'active' : ''}" data-sc-inn="1">
+                      2nd Inn · ${esc(inn2.battingTeam?.name || 'Team')} (${inn2.totalRuns}/${inn2.wickets})
+                    </button>`
+                 : ''
+             }
+           </div>`
+        : ''
+    }
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">⏱ Over-by-Over — ${esc(activeInn?.battingTeam?.name || 'Innings')}</h3>
+        <span style="font-size:0.78rem;color:var(--text-2);">${overs.length} over${overs.length === 1 ? '' : 's'}</span>
+      </div>
+      ${
+        enriched.length
+          ? enriched
+              .slice()
+              .reverse()
+              .map(
+                (ov) => `<div class="overs-timeline-row">
+                  <div class="overs-timeline-head">
+                    <div>
+                      <strong>Over ${ov.overNum}</strong>
+                      <span style="color:var(--text-2);font-size:0.78rem;"> · ${esc(ov.bowlerName || 'Bowler')}</span>
+                    </div>
+                    <div class="tabular" style="font-size:0.82rem;">
+                      <strong style="color:var(--cb-green-dark);">${ov.runs} run${ov.runs === 1 ? '' : 's'}${ov.wickets ? ` · ${ov.wickets}W` : ''}</strong>
+                      <span style="color:var(--text-2);margin-left:6px;">${ov.cumRuns}/${ov.cumWkts}</span>
+                    </div>
+                  </div>
+                  <div class="ball-strip">${renderBallPills(ov.balls)}</div>
+                </div>`
+              )
+              .join('')
+          : `<p style="color:var(--text-3);font-size:0.84rem;text-align:center;margin:12px 0;">No deliveries bowled yet in this innings.</p>`
+      }
+    </div>
   `;
 }
 
@@ -282,6 +704,9 @@ export function renderFullScorecard(match, state, ui) {
   const activeInnIdx = ui.scorecardInnings === 1 && inn2 ? 1 : inn2 && match.status === 'live' && ui.scorecardInnings === null ? 1 : 0;
   const activeInn = activeInnIdx === 1 ? inn2 : inn1;
   const currentLiveInn = match.status === 'live' ? (match.currentInnings === 1 ? inn2 : inn1) : null;
+
+  const defaultTab = match.status === 'live' ? 'live' : match.status === 'upcoming' ? 'squads' : 'scorecard';
+  const activeTab = ['live', 'scorecard', 'squads', 'overs'].includes(ui.matchTab) ? ui.matchTab : defaultTab;
 
   const sideScore = (teamId, alignRight = false) => {
     const team = getTeamById(state, teamId);
@@ -305,18 +730,54 @@ export function renderFullScorecard(match, state, ui) {
     `;
   };
 
-  const recentBalls = currentLiveInn?.recentBalls || inn2?.recentBalls || inn1?.recentBalls || [];
+  let tabContent = '';
+  if (activeTab === 'live') {
+    tabContent = renderMatchLiveTab(match, summary);
+  } else if (activeTab === 'squads') {
+    tabContent = renderMatchSquadsTab(summary);
+  } else if (activeTab === 'overs') {
+    tabContent = renderMatchOversTab(match, summary, ui);
+  } else {
+    tabContent =
+      match.status === 'upcoming'
+        ? `<div class="empty-state">
+             <div style="font-size:2rem;">🏏</div>
+             <h3>Match Not Started Yet</h3>
+             <p>${esc(teamA?.name || 'Team A')} vs ${esc(teamB?.name || 'Team B')} · ${esc(match.overs)} overs match scheduled for ${esc(match.dateTime || 'soon')}.</p>
+           </div>`
+        : `
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+            <div class="filter-pills">
+              ${
+                inn1
+                  ? `<button type="button" class="filter-pill ${activeInnIdx === 0 ? 'active' : ''}" data-sc-inn="0">
+                      1st Inn · ${esc(inn1.battingTeam?.name || 'Team')} (${inn1.totalRuns}/${inn1.wickets})
+                    </button>`
+                  : ''
+              }
+              ${
+                inn2
+                  ? `<button type="button" class="filter-pill ${activeInnIdx === 1 ? 'active' : ''}" data-sc-inn="1">
+                      2nd Inn · ${esc(inn2.battingTeam?.name || 'Team')} (${inn2.totalRuns}/${inn2.wickets})
+                    </button>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${renderInningsScorecard(activeInn, activeInnIdx === 1 ? '2nd Innings' : '1st Innings', match.status === 'live' && match.currentInnings === activeInnIdx)}
+        `;
+  }
 
   return `
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-      <button type="button" class="btn btn-ghost btn-sm" data-nav="view/matches">← All Matches</button>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        ${match.status !== 'upcoming' ? `<span class="badge badge-muted">Match #${esc(match.matchNumber)} · ${esc(match.overs)} Overs</span>` : ''}
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <button type="button" class="btn btn-ghost btn-sm" data-nav="view/live">← Live</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="badge badge-muted">Match #${esc(match.matchNumber)} · ${esc(match.overs)} Ov</span>
         ${currentLiveInn?.freeHitNext ? `<span class="badge badge-freehit">⚡ FREE HIT</span>` : ''}
       </div>
     </div>
 
-    <section class="hero-scoreboard">
+    <section class="hero-scoreboard match-center-hero">
       <div class="hero-top">
         <div class="hero-match-meta">
           ${statusBadge(match)}
@@ -342,61 +803,24 @@ export function renderFullScorecard(match, state, ui) {
         </div>
       </div>
 
-      ${
-        recentBalls.length
-          ? `<div style="margin-top:14px;">
-               <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-2);font-weight:700;margin-bottom:6px;">Recent Balls</div>
-               <div class="ball-strip">${renderBallPills(recentBalls, true)}</div>
-             </div>`
-          : ''
-      }
+      ${renderMatchTabBar(activeTab)}
     </section>
 
-    ${
-      match.status === 'upcoming'
-        ? `<div class="empty-state">
-             <div style="font-size:2rem;">🏏</div>
-             <h3>Match Not Started Yet</h3>
-             <p>${esc(teamA?.name || 'Team A')} vs ${esc(teamB?.name || 'Team B')} · ${esc(match.overs)} overs match scheduled for ${esc(match.dateTime || 'soon')}.</p>
-           </div>`
-        : `
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-            <div class="filter-pills">
-              ${
-                inn1
-                  ? `<button type="button" class="filter-pill ${activeInnIdx === 0 ? 'active' : ''}" data-sc-inn="0">
-                      1st Inn · ${esc(inn1.battingTeam?.shortName || inn1.battingTeam?.name || 'Team')} (${inn1.totalRuns}/${inn1.wickets})
-                    </button>`
-                  : ''
-              }
-              ${
-                inn2
-                  ? `<button type="button" class="filter-pill ${activeInnIdx === 1 ? 'active' : ''}" data-sc-inn="1">
-                      2nd Inn · ${esc(inn2.battingTeam?.shortName || inn2.battingTeam?.name || 'Team')} (${inn2.totalRuns}/${inn2.wickets})
-                    </button>`
-                  : ''
-              }
-            </div>
-          </div>
-          ${renderInningsScorecard(activeInn, activeInnIdx === 1 ? '2nd Innings' : '1st Innings', match.status === 'live' && match.currentInnings === activeInnIdx)}
-        `
-    }
+    <div class="match-tab-panel">${tabContent}</div>
   `;
 }
 
-export function renderViewLive(state, ui) {
+export function renderViewLive(state) {
   const matches = state.matches || [];
-  const liveMatches = matches.filter((m) => m.status === 'live');
-  const completedMatches = matches.filter((m) => m.status === 'completed').sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
-  const upcomingMatches = matches.filter((m) => m.status === 'upcoming').sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
-
-  let featured = null;
-  if (ui.selectedMatchId) {
-    featured = matches.find((m) => m.id === ui.selectedMatchId) || null;
-  }
-  if (!featured) {
-    featured = liveMatches[0] || completedMatches[0] || upcomingMatches[0] || null;
-  }
+  const liveMatches = matches
+    .filter((m) => m.status === 'live')
+    .sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
+  const completedMatches = matches
+    .filter((m) => m.status === 'completed')
+    .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+  const upcomingMatches = matches
+    .filter((m) => m.status === 'upcoming')
+    .sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
 
   return `
     ${
@@ -407,21 +831,36 @@ export function renderViewLive(state, ui) {
         : ''
     }
 
+    <div class="section-header" style="margin-bottom:12px;">
+      <div>
+        <h1 class="section-title">Live Matches</h1>
+        <p class="section-sub">Tap any match for Live, Scorecard, Squads &amp; Overs.</p>
+      </div>
+      ${liveMatches.length ? `<span class="badge badge-live">${liveMatches.length} Live Now</span>` : ''}
+    </div>
+
     ${
-      liveMatches.length > 1
-        ? `<div class="filter-pills" style="margin-bottom:12px;">
-             ${liveMatches
-               .map(
-                 (m) => `<button type="button" class="filter-pill ${featured?.id === m.id ? 'active' : ''}" data-open-match="${esc(m.id)}">
-                   🔴 M${esc(m.matchNumber)}: ${esc(getTeamShort(getTeamById(state, m.teamAId)))} vs ${esc(getTeamShort(getTeamById(state, m.teamBId)))}
-                 </button>`
-               )
-               .join('')}
+      liveMatches.length
+        ? `<div class="live-ov-grid">${liveMatches.map((m) => renderLiveOverviewCard(m, state)).join('')}</div>`
+        : `<div class="empty-state" style="margin-bottom:16px;">
+             <div style="font-size:1.8rem;">🏏</div>
+             <h3>No Live Matches Right Now</h3>
+             <p>Live match overviews will appear here as soon as a match starts.</p>
+             <button type="button" class="btn btn-secondary btn-sm" data-nav="view/matches" style="margin-top:8px;">View All Matches →</button>
+           </div>`
+    }
+
+    ${
+      !liveMatches.length && (completedMatches.length || upcomingMatches.length)
+        ? `<div style="margin-top:16px;">
+             <div class="mini-section-label" style="margin-bottom:8px;">${completedMatches.length ? 'Latest Result' : 'Next Match'}</div>
+             <div class="live-ov-grid">
+               ${completedMatches[0] ? renderLiveOverviewCard(completedMatches[0], state) : ''}
+               ${!completedMatches.length && upcomingMatches[0] ? renderLiveOverviewCard(upcomingMatches[0], state) : ''}
+             </div>
            </div>`
         : ''
     }
-
-    ${featured ? renderFullScorecard(featured, state, ui) : `<div class="empty-state"><h3>No Matches Scheduled Yet</h3><p>Head to the Admin Panel to add teams and generate your 13-match schedule.</p></div>`}
   `;
 }
 

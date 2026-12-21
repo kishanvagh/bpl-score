@@ -22,6 +22,9 @@ export const store = {
   listeners: new Set(),
   eventSource: null,
   pollTimer: null,
+  pollDelayMs: 5000,
+  syncBound: false,
+  syncingNow: false,
 
   subscribe(fn) {
     this.listeners.add(fn);
@@ -38,6 +41,28 @@ export const store = {
     }
   },
 
+  persistLocalSnapshot() {
+    try {
+      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
+    } catch (_) {
+      // Ignore quota errors on mobile browsers with limited storage
+    }
+  },
+
+  applyIncomingState(incoming, { allowEqual = false } = {}) {
+    if (!incoming || typeof incoming !== 'object') return false;
+    const incomingVer = Number(incoming.version) || 0;
+    const currentVer = Number(this.state?.version) || 0;
+    if (currentVer > 0 && incomingVer > 0) {
+      if (incomingVer < currentVer) return false;
+      if (!allowEqual && incomingVer === currentVer) return false;
+    }
+    this.state = incoming;
+    this.persistLocalSnapshot();
+    this.emit();
+    return true;
+  },
+
   async init() {
     try {
       const res = await fetch(apiUrl('/api/health'), { cache: 'no-store' });
@@ -48,7 +73,8 @@ export const store = {
       this.isDefaultPin = Boolean(health.isDefaultPin);
 
       // Load or seed state
-      const stateRes = await fetch(apiUrl('/api/state'), { cache: 'no-store' });
+      const stateRes = await fetch(apiUrl('/api/state'), { cache: 'no-cache' });
+      if (!stateRes.ok) throw new Error('Failed to load tournament state');
       const data = await stateRes.json();
       if (data && data.state) {
         this.state = data.state;
@@ -59,14 +85,11 @@ export const store = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ state: seed })
         });
-        const initData = await initRes.json();
+        const initData = await initRes.json().catch(() => ({}));
         this.state = initData.state || seed;
       }
 
-      // Mirror snapshot locally for quick offline glance
-      try {
-        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
-      } catch (_) {}
+      this.persistLocalSnapshot();
 
       // Verify existing admin token
       if (this.token) {
@@ -85,8 +108,9 @@ export const store = {
         }
       }
 
+      this.bindLifecycleEvents();
       this.connectSSE();
-      this.startFallbackPolling();
+      this.scheduleFallbackPoll(true);
     } catch (_) {
       // Fallback to localStorage mode
       this.mode = 'local';
@@ -98,7 +122,7 @@ export const store = {
           this.state = JSON.parse(raw);
         } else {
           this.state = createSeedState();
-          localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
+          this.persistLocalSnapshot();
         }
       } catch (e) {
         this.state = createSeedState();
@@ -112,6 +136,61 @@ export const store = {
     return this.state;
   },
 
+  bindLifecycleEvents() {
+    if (this.syncBound) return;
+    this.syncBound = true;
+
+    // Mobile browsers suspend SSE in the background — sync immediately on return
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.mode === 'server') {
+        this.syncIfStale();
+        if (!this.eventSource || this.eventSource.readyState === EventSource.CLOSED) {
+          this.connectSSE();
+        }
+      }
+    });
+
+    window.addEventListener('online', () => {
+      if (this.mode === 'server') {
+        this.pollDelayMs = 5000;
+        this.syncIfStale();
+        this.connectSSE();
+      }
+    });
+
+    window.addEventListener('offline', () => {
+      this.connected = false;
+      this.emit();
+    });
+  },
+
+  async syncIfStale() {
+    if (this.mode !== 'server' || this.syncingNow) return false;
+    this.syncingNow = true;
+    try {
+      const metaRes = await fetch(apiUrl('/api/state/version'), { cache: 'no-store' });
+      if (!metaRes.ok) return false;
+      const meta = await metaRes.json();
+      const curVersion = Number(this.state?.version) || 0;
+      const serverVersion = Number(meta.version) || 0;
+      if (meta.hasState && serverVersion > curVersion) {
+        const stRes = await fetch(apiUrl('/api/state'), { cache: 'no-cache' });
+        if (!stRes.ok) return false;
+        const data = await stRes.json();
+        if (data && data.state) {
+          this.applyIncomingState(data.state);
+        }
+      }
+      this.pollDelayMs = 5000;
+      return true;
+    } catch (_) {
+      this.pollDelayMs = Math.min(30000, Math.round(this.pollDelayMs * 1.5));
+      return false;
+    } finally {
+      this.syncingNow = false;
+    }
+  },
+
   connectSSE() {
     if (this.eventSource) {
       this.eventSource.close();
@@ -121,20 +200,26 @@ export const store = {
       const es = new EventSource(apiUrl('/api/events'));
       this.eventSource = es;
 
-      es.addEventListener('connected', () => {
+      es.addEventListener('connected', (ev) => {
+        const wasOffline = !this.connected;
         this.connected = true;
-        this.emit();
+        this.pollDelayMs = 5000;
+        try {
+          const payload = JSON.parse(ev.data || '{}');
+          const serverVer = Number(payload.version) || 0;
+          const localVer = Number(this.state?.version) || 0;
+          if (serverVer > localVer) {
+            this.syncIfStale();
+          }
+        } catch (_) {}
+        if (wasOffline) this.emit();
       });
 
       es.addEventListener('state', (ev) => {
         try {
           const payload = JSON.parse(ev.data);
           if (payload && payload.state) {
-            this.state = payload.state;
-            try {
-              localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
-            } catch (_) {}
-            this.emit();
+            this.applyIncomingState(payload.state);
           }
         } catch (err) {
           console.error('Bad SSE state event:', err);
@@ -142,47 +227,40 @@ export const store = {
       });
 
       es.onerror = () => {
-        this.connected = false;
-        this.emit();
+        if (this.connected) {
+          this.connected = false;
+          this.emit();
+        }
       };
     } catch (_) {
       this.connected = false;
     }
   },
 
-  startFallbackPolling() {
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(async () => {
-      if (this.mode !== 'server' || this.connected || document.hidden) return;
-      try {
-        const metaRes = await fetch(apiUrl('/api/state/version'), { cache: 'no-store' });
-        if (!metaRes.ok) return;
-        const meta = await metaRes.json();
-        const curVersion = this.state?.version || 0;
-        if (meta.hasState && meta.version && meta.version !== curVersion) {
-          const stRes = await fetch(apiUrl('/api/state'), { cache: 'no-store' });
-          if (!stRes.ok) return;
-          const data = await stRes.json();
-          if (data && data.state) {
-            this.state = data.state;
-            try {
-              localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
-            } catch (_) {}
-            this.emit();
-          }
-        }
-      } catch (_) {}
-    }, 5000);
+  scheduleFallbackPoll(reset = false) {
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    if (reset) this.pollDelayMs = 5000;
+    // Add jitter so 100 disconnected viewers don't poll in lockstep
+    const jitter = Math.floor(Math.random() * 3500);
+    this.pollTimer = setTimeout(async () => {
+      if (this.mode === 'server' && !this.connected && !document.hidden) {
+        await this.syncIfStale();
+      }
+      this.scheduleFallbackPoll(false);
+    }, this.pollDelayMs + jitter);
   },
 
   async saveState(nextState) {
+    const expectedVersion =
+      this.state?.version !== undefined && this.state?.version !== null
+        ? Number(this.state.version)
+        : null;
+
     this.state = {
       ...nextState,
       updatedAt: new Date().toISOString()
     };
-    try {
-      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(this.state));
-    } catch (_) {}
+    this.persistLocalSnapshot();
     this.emit();
 
     if (this.mode === 'server') {
@@ -192,7 +270,10 @@ export const store = {
           'Content-Type': 'application/json',
           'x-admin-token': this.token
         },
-        body: JSON.stringify({ state: this.state })
+        body: JSON.stringify({
+          state: this.state,
+          expectedVersion
+        })
       });
       if (res.status === 401) {
         this.isAdmin = false;
@@ -201,14 +282,22 @@ export const store = {
         this.emit();
         throw new Error('Session expired. Please log in to Admin Panel again.');
       }
+      if (res.status === 409) {
+        const conflictData = await res.json().catch(() => ({}));
+        if (conflictData.state) {
+          this.applyIncomingState(conflictData.state, { allowEqual: true });
+        }
+        const err = new Error(conflictData.error || 'Score was updated elsewhere. Refreshed to latest.');
+        err.isConflict = true;
+        throw err;
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || 'Failed to save state to server');
       }
       const data = await res.json();
       if (data.state) {
-        this.state = data.state;
-        this.emit();
+        this.applyIncomingState(data.state, { allowEqual: true });
       }
     }
     return this.state;
@@ -271,6 +360,10 @@ export const store = {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Could not update PIN');
+      }
+      if (data.token) {
+        this.token = data.token;
+        localStorage.setItem(TOKEN_KEY, this.token);
       }
       this.isDefaultPin = false;
       this.emit();

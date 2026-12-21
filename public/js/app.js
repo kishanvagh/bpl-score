@@ -40,6 +40,7 @@ const ui = {
   panel: 'view',         // 'view' | 'admin'
   section: 'live',       // view: live|points|matches|stats|scorecard ; admin: scorer|teams|matches|settings
   selectedMatchId: null,
+  matchTab: null,        // null (auto) | 'live' | 'scorecard' | 'squads' | 'overs'
   scorecardInnings: null,
   matchFilter: 'all',
   pointsGroup: 'ALL',
@@ -62,7 +63,7 @@ function toast(msg, type = 'ok') {
   }, 2900);
 }
 
-function compressImageFile(file, size = 144) {
+function compressImageFile(file, size = 112) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read image file'));
@@ -78,12 +79,33 @@ function compressImageFile(file, size = 144) {
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        // Prefer WebP when supported for ~30% smaller payloads over mobile data
+        const webp = canvas.toDataURL('image/webp', 0.72);
+        if (webp.startsWith('data:image/webp')) {
+          resolve(webp);
+        } else {
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
+        }
       };
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
   });
+}
+
+let pendingRenderFromSync = false;
+
+function isUserEditingIn(container) {
+  const active = document.activeElement;
+  if (!active || !container || !container.contains(active)) return false;
+  const tag = active.tagName;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = (active.type || 'text').toLowerCase();
+    return !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(type);
+  }
+  return Boolean(active.isContentEditable);
 }
 
 function openModal(title, bodyHtml, onBind = null) {
@@ -98,6 +120,7 @@ function openModal(title, bodyHtml, onBind = null) {
   `;
   backdrop.classList.remove('hidden');
   backdrop.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('modal-open');
   dialog.querySelector('#modalCloseBtn')?.addEventListener('click', closeModal);
   if (typeof onBind === 'function') onBind(dialog);
 }
@@ -106,6 +129,11 @@ function closeModal() {
   const backdrop = document.getElementById('modalBackdrop');
   backdrop.classList.add('hidden');
   backdrop.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('modal-open');
+  if (pendingRenderFromSync) {
+    pendingRenderFromSync = false;
+    render();
+  }
 }
 
 function parseHash() {
@@ -119,10 +147,12 @@ function parseHash() {
     if (parts[1] === 'scorecard' && parts[2]) {
       ui.section = 'scorecard';
       ui.selectedMatchId = parts[2];
+      ui.matchTab = ['live', 'scorecard', 'squads', 'overs'].includes(parts[3]) ? parts[3] : null;
     } else {
       ui.section = ['live', 'points', 'matches', 'stats'].includes(parts[1]) ? parts[1] : 'live';
       if (ui.section === 'live') {
         ui.selectedMatchId = null;
+        ui.matchTab = null;
         ui.scorecardInnings = null;
       }
     }
@@ -216,6 +246,10 @@ function render() {
   const st = store.state;
   if (!st) return;
 
+  // Preserve horizontal scroll positions on tables & filter bars across live SSE updates
+  const tableScrolls = Array.from(root.querySelectorAll('.table-wrap')).map((el) => el.scrollLeft);
+  const pillScrolls = Array.from(root.querySelectorAll('.filter-pills')).map((el) => el.scrollLeft);
+
   updateChrome();
 
   if (ui.panel === 'view') {
@@ -249,6 +283,13 @@ function render() {
     }
     bindAdminEvents(root);
   }
+
+  root.querySelectorAll('.table-wrap').forEach((el, idx) => {
+    if (tableScrolls[idx]) el.scrollLeft = tableScrolls[idx];
+  });
+  root.querySelectorAll('.filter-pills').forEach((el, idx) => {
+    if (pillScrolls[idx]) el.scrollLeft = pillScrolls[idx];
+  });
 }
 
 async function mutateState(fn, successMsg = null) {
@@ -259,7 +300,8 @@ async function mutateState(fn, successMsg = null) {
     await store.saveState(next);
     if (successMsg) toast(successMsg);
   } catch (err) {
-    if (snapshot) {
+    // On 409 version conflict, store.state already holds the latest server state — do not roll it back
+    if (!err.isConflict && snapshot) {
       store.state = snapshot;
       store.emit();
     }
@@ -273,16 +315,39 @@ function bindCommonNav(container) {
     el.addEventListener('click', () => navigate(el.dataset.nav));
   });
   container.querySelectorAll('[data-open-match]').forEach((el) => {
-    el.addEventListener('click', () => {
+    const openIt = () => {
       ui.selectedMatchId = el.dataset.openMatch;
+      ui.matchTab = null;
       ui.scorecardInnings = null;
       navigate(`view/scorecard/${el.dataset.openMatch}`);
-    });
+    };
+    el.addEventListener('click', openIt);
+    if (el.getAttribute('role') === 'button') {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openIt();
+        }
+      });
+    }
   });
 }
 
 function bindViewEvents(root) {
   bindCommonNav(root);
+  root.querySelectorAll('[data-match-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTab = btn.dataset.matchTab;
+      ui.matchTab = nextTab;
+      if (ui.selectedMatchId) {
+        const nextHash = `#view/scorecard/${ui.selectedMatchId}/${nextTab}`;
+        if (location.hash !== nextHash) {
+          history.replaceState(null, '', nextHash);
+        }
+      }
+      render();
+    });
+  });
   root.querySelectorAll('[data-sc-inn]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.scorecardInnings = Number(btn.dataset.scInn);
@@ -1162,15 +1227,15 @@ function openStartSecondInningsModal(matchId) {
       </div>
       <form id="secondInnForm" class="form-grid">
         <div class="form-group">
-          <label class="form-label">Opening Striker (${esc(chasingTeam?.shortName)}) *</label>
+          <label class="form-label">Opening Striker (${esc(chasingTeam?.name || 'Batting Team')}) *</label>
           <select class="select" name="strikerId" required>${opts(chasingTeam)}</select>
         </div>
         <div class="form-group">
-          <label class="form-label">Opening Non-Striker (${esc(chasingTeam?.shortName)})</label>
+          <label class="form-label">Opening Non-Striker (${esc(chasingTeam?.name || 'Batting Team')})</label>
           <select class="select" name="nonStrikerId" id="s2NonStriker" required>${opts(chasingTeam)}</select>
         </div>
         <div class="form-group full">
-          <label class="form-label">Opening Bowler (${esc(bowlingTeam?.shortName)})</label>
+          <label class="form-label">Opening Bowler (${esc(bowlingTeam?.name || 'Bowling Team')})</label>
           <select class="select" name="bowlerId" required>${opts(bowlingTeam)}</select>
         </div>
         <div class="modal-actions" style="grid-column:1 / -1;">
@@ -1680,8 +1745,28 @@ window.addEventListener('hashchange', () => {
   render();
 });
 
+document.addEventListener('focusout', () => {
+  if (!pendingRenderFromSync) return;
+  setTimeout(() => {
+    const root = document.getElementById('appRoot');
+    const modalOpen = document.body.classList.contains('modal-open');
+    if (pendingRenderFromSync && !modalOpen && !isUserEditingIn(root)) {
+      pendingRenderFromSync = false;
+      render();
+    }
+  }, 150);
+});
+
 store.subscribe(() => {
-  if (store.state) render();
+  if (!store.state) return;
+  const root = document.getElementById('appRoot');
+  const modalOpen = document.body.classList.contains('modal-open');
+  if (modalOpen || isUserEditingIn(root)) {
+    updateChrome();
+    pendingRenderFromSync = true;
+    return;
+  }
+  render();
 });
 
 parseHash();

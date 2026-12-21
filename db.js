@@ -1,5 +1,6 @@
 'use strict';
 
+const dns = require('dns');
 const fs = require('fs');
 const path = require('path');
 
@@ -56,6 +57,10 @@ class Database {
     this.storeCol = null;
     this.sessionsCol = null;
     this.memSessions = new Map();
+    // In-memory read caches to avoid hitting MongoDB Atlas on every viewer request
+    this.stateCache = undefined; // undefined = not loaded yet; null = empty DB
+    this.metaCache = null;
+    this.authCache = undefined;
   }
 
   async init() {
@@ -73,6 +78,24 @@ class Database {
       throw new Error(
         'MONGODB_URI is set, but the "mongodb" package is not installed. Run "npm install" first.'
       );
+    }
+
+    // Work around Node.js on Windows falling back to 127.0.0.1 (e.g. with Cloudflare WARP),
+    // which causes mongodb+srv:// SRV lookups to fail with querySrv ECONNREFUSED.
+    if (this.uri.startsWith('mongodb+srv://')) {
+      const envDns = (process.env.DNS_SERVERS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const currentDns = dns.getServers();
+      if (envDns.length > 0) {
+        dns.setServers(envDns);
+      } else if (
+        currentDns.length === 0 ||
+        currentDns.every((addr) => addr === '127.0.0.1' || addr === '::1')
+      ) {
+        dns.setServers(['1.1.1.1', '8.8.8.8']);
+      }
     }
 
     this.client = new MongoClient(this.uri, {
@@ -100,25 +123,36 @@ class Database {
 
   // ---- Auth ----
   async getAuth() {
+    if (this.authCache !== undefined) {
+      return this.authCache;
+    }
+
     if (this.isMongo()) {
       const doc = await this.storeCol.findOne({ _id: 'auth' });
       if (doc && doc.salt && doc.pinHash) {
-        return {
+        this.authCache = {
           salt: doc.salt,
           pinHash: doc.pinHash,
           isDefaultPin: Boolean(doc.isDefaultPin),
           updatedAt: doc.updatedAt
         };
+        return this.authCache;
       }
+      this.authCache = null;
       return null;
     }
 
     ensureDataDir();
-    if (!fs.existsSync(AUTH_FILE)) return null;
+    if (!fs.existsSync(AUTH_FILE)) {
+      this.authCache = null;
+      return null;
+    }
     try {
       const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
-      return parsed && parsed.salt && parsed.pinHash ? parsed : null;
+      this.authCache = parsed && parsed.salt && parsed.pinHash ? parsed : null;
+      return this.authCache;
     } catch (_) {
+      this.authCache = null;
       return null;
     }
   }
@@ -130,54 +164,76 @@ class Database {
         { _id: 'auth', ...auth },
         { upsert: true }
       );
+      this.authCache = { ...auth };
       return auth;
     }
     writeJsonAtomic(AUTH_FILE, auth);
+    this.authCache = { ...auth };
     return auth;
   }
 
   // ---- Tournament State ----
-  async getState() {
-    if (this.isMongo()) {
-      const doc = await this.storeCol.findOne({ _id: 'tournament' });
-      return doc && doc.data ? doc.data : null;
+  async getState({ forceRefresh = false } = {}) {
+    if (!forceRefresh && this.stateCache !== undefined) {
+      return this.stateCache;
     }
 
-    ensureDataDir();
-    if (!fs.existsSync(STATE_FILE)) return null;
-    try {
-      return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    } catch (err) {
-      console.error('Failed to parse tournament.json:', err.message);
-      return null;
+    let state = null;
+    if (this.isMongo()) {
+      const doc = await this.storeCol.findOne({ _id: 'tournament' });
+      state = doc && doc.data ? doc.data : null;
+    } else {
+      ensureDataDir();
+      if (fs.existsSync(STATE_FILE)) {
+        try {
+          state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+        } catch (err) {
+          console.error('Failed to parse tournament.json:', err.message);
+          state = null;
+        }
+      }
     }
+
+    this.stateCache = state;
+    this.metaCache = state
+      ? {
+          hasState: true,
+          version: Number(state.version) || 0,
+          updatedAt: state.updatedAt || null
+        }
+      : { hasState: false, version: 0, updatedAt: null };
+    return state;
   }
 
   async getStateMeta() {
-    if (this.isMongo()) {
-      const doc = await this.storeCol.findOne(
-        { _id: 'tournament' },
-        { projection: { version: 1, updatedAt: 1 } }
-      );
-      if (!doc) return { hasState: false, version: 0, updatedAt: null };
-      return {
-        hasState: true,
-        version: doc.version || 0,
-        updatedAt: doc.updatedAt || null
-      };
+    if (this.metaCache) {
+      return this.metaCache;
     }
-
-    const state = await this.getState();
-    if (!state) return { hasState: false, version: 0, updatedAt: null };
-    return {
-      hasState: true,
-      version: state.version || 0,
-      updatedAt: state.updatedAt || null
-    };
+    await this.getState();
+    return this.metaCache || { hasState: false, version: 0, updatedAt: null };
   }
 
-  async saveState(nextState) {
-    const version = Date.now();
+  async saveState(nextState, { expectedVersion = null, onlyIfEmpty = false } = {}) {
+    const current = await this.getState();
+    const currentVersion = Number(current?.version) || 0;
+
+    if (onlyIfEmpty && current) {
+      const err = new Error('Tournament state is already initialized');
+      err.status = 409;
+      err.code = 'ALREADY_INITIALIZED';
+      err.latestState = current;
+      throw err;
+    }
+
+    if (expectedVersion !== null && expectedVersion !== undefined && Number(expectedVersion) !== currentVersion) {
+      const err = new Error('State was updated by another admin. Refreshed with the latest score.');
+      err.status = 409;
+      err.code = 'VERSION_CONFLICT';
+      err.latestState = current;
+      throw err;
+    }
+
+    const version = Math.max(Date.now(), currentVersion + 1);
     const updatedAt = new Date().toISOString();
     const wrapped = {
       ...nextState,
@@ -186,15 +242,34 @@ class Database {
     };
 
     if (this.isMongo()) {
-      await this.storeCol.replaceOne(
-        { _id: 'tournament' },
-        { _id: 'tournament', data: wrapped, version, updatedAt },
-        { upsert: true }
-      );
-      return wrapped;
+      const filter = { _id: 'tournament' };
+      if (expectedVersion !== null && expectedVersion !== undefined && current) {
+        filter.version = Number(expectedVersion);
+        const res = await this.storeCol.replaceOne(
+          filter,
+          { _id: 'tournament', data: wrapped, version, updatedAt }
+        );
+        if (res.matchedCount === 0) {
+          const latest = await this.getState({ forceRefresh: true });
+          const err = new Error('State was updated by another admin. Refreshed with the latest score.');
+          err.status = 409;
+          err.code = 'VERSION_CONFLICT';
+          err.latestState = latest;
+          throw err;
+        }
+      } else {
+        await this.storeCol.replaceOne(
+          filter,
+          { _id: 'tournament', data: wrapped, version, updatedAt },
+          { upsert: true }
+        );
+      }
+    } else {
+      writeJsonAtomic(STATE_FILE, wrapped);
     }
 
-    writeJsonAtomic(STATE_FILE, wrapped);
+    this.stateCache = wrapped;
+    this.metaCache = { hasState: true, version, updatedAt };
     return wrapped;
   }
 
@@ -237,6 +312,14 @@ class Database {
       return;
     }
     this.memSessions.delete(token);
+  }
+
+  async deleteAllSessions() {
+    if (this.isMongo()) {
+      await this.sessionsCol.deleteMany({});
+      return;
+    }
+    this.memSessions.clear();
   }
 
   cleanupMemorySessions() {

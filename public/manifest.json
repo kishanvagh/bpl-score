@@ -1,0 +1,18 @@
+{
+  "name": "BPL Turf Cricket Tournament",
+  "short_name": "BPL 2027",
+  "description": "Live turf cricket scoreboard, points table, NRR, match history, and admin scoring panel.",
+  "start_url": "/#view/live",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#e3e6e3",
+  "theme_color": "#009270",
+  "icons": [
+    {
+      "src": "/bpl-logo.jpg?v=1",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
