@@ -487,6 +487,11 @@ code {
   width: 44px;
   height: 44px;
 }
+.player-avatar.xs {
+  width: 18px;
+  height: 18px;
+  font-size: 0.52rem;
+}
 .player-avatar-fallback {
   display: inline-grid;
   place-items: center;
@@ -1981,15 +1986,15 @@ table.data-table tr.qualify-cut td {
     box-shadow: inset 3px 0 0 var(--cb-green), 2px 0 6px -2px rgba(0, 0, 0, 0.08);
   }
 
-  /* Fit batting & bowling scorecards completely on mobile screens (no SR clipping) */
+  /* Fit batting & bowling scorecards completely on mobile screens WITH player photos & full SR */
   table.scorecard-table {
     min-width: 0 !important;
     width: 100%;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
   }
   table.scorecard-table th,
   table.scorecard-table td {
-    padding: 8px 4px;
+    padding: 8px 3px;
   }
   table.scorecard-table th:first-child,
   table.scorecard-table td:first-child {
@@ -2016,14 +2021,17 @@ table.data-table tr.qualify-cut td {
     gap: 5px;
   }
   table.scorecard-table .player-avatar {
-    display: none;
+    width: 22px;
+    height: 22px;
+    font-size: 0.56rem;
+    flex-shrink: 0;
   }
   table.scorecard-table .batter-name {
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     line-height: 1.25;
   }
   table.scorecard-table .dismissal-text {
-    font-size: 0.68rem;
+    font-size: 0.66rem;
     line-height: 1.25;
   }
 

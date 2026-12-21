@@ -88,17 +88,117 @@ const MIME_TYPES = {
 // Active SSE clients watching live scorecards
 const sseClients = new Set();
 
-// Cached serialized + gzipped /api/state response for fast 100+ viewer fan-out
-let statePayloadCache = null; // { version, jsonBuf, gzipBuf, etag }
+// Cached binary media extracted from team logos & player photos (prevents broadcasting ~320 KB on every ball!)
+let mediaCache = new Map(); // key -> { contentType, buffer, etag, dataUrl, url }
 
-function updateStatePayloadCache(state, storageMode) {
-  const version = Number(state?.version) || 0;
-  const body = JSON.stringify({ state, storage: storageMode });
+// Cached serialized + gzipped /api/state response for fast 100+ viewer fan-out
+let statePayloadCache = null; // { version, jsonBuf, gzipBuf, etag, publicState }
+
+function sanitizeMediaKeyPart(raw) {
+  return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'item';
+}
+
+function parseDataImageUrl(dataUrl) {
+  if (typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  return {
+    contentType: match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase(),
+    buffer: Buffer.from(match[2], 'base64')
+  };
+}
+
+function extractMediaKeyFromUrl(url) {
+  if (typeof url !== 'string') return null;
+  const m = url.match(/\/api\/media\/([a-zA-Z0-9_-]+)(?:\?|$)/);
+  return m ? m[1] : null;
+}
+
+function buildPublicStateAndMedia(rawState) {
+  if (!rawState || typeof rawState !== 'object') {
+    mediaCache = new Map();
+    return rawState;
+  }
+
+  const nextMedia = new Map();
+
+  const registerImage = (key, value) => {
+    if (typeof value !== 'string' || !value.startsWith('data:image/')) {
+      return value;
+    }
+    const existing = mediaCache.get(key);
+    if (existing && existing.dataUrl === value) {
+      nextMedia.set(key, existing);
+      return existing.url;
+    }
+    const parsed = parseDataImageUrl(value);
+    if (!parsed) return value;
+    const hash = crypto.createHash('sha1').update(parsed.buffer).digest('hex').slice(0, 10);
+    const url = `/api/media/${key}?v=${hash}`;
+    nextMedia.set(key, {
+      contentType: parsed.contentType,
+      buffer: parsed.buffer,
+      etag: `"m-${key}-${hash}"`,
+      dataUrl: value,
+      url
+    });
+    return url;
+  };
+
+  const teams = Array.isArray(rawState.teams)
+    ? rawState.teams.map((t, ti) => {
+        const teamKey = `team-${sanitizeMediaKeyPart(t.id || ti)}`;
+        const logo = registerImage(teamKey, t.logo);
+        const players = Array.isArray(t.players)
+          ? t.players.map((p, pi) => {
+              const playerKey = `player-${sanitizeMediaKeyPart(p.id || `${ti}-${pi}`)}`;
+              const photo = registerImage(playerKey, p.photo);
+              return photo === p.photo ? p : { ...p, photo };
+            })
+          : t.players;
+        if (logo === t.logo && players === t.players) return t;
+        return { ...t, logo, players };
+      })
+    : rawState.teams;
+
+  mediaCache = nextMedia;
+  return teams === rawState.teams ? rawState : { ...rawState, teams };
+}
+
+function restoreMediaDataUrls(incomingState) {
+  if (!incomingState || !Array.isArray(incomingState.teams)) return incomingState;
+
+  const restoreValue = (val) => {
+    const key = extractMediaKeyFromUrl(val);
+    if (!key) return val;
+    const entry = mediaCache.get(key);
+    return entry ? entry.dataUrl : val;
+  };
+
+  return {
+    ...incomingState,
+    teams: incomingState.teams.map((t) => ({
+      ...t,
+      logo: restoreValue(t.logo),
+      players: Array.isArray(t.players)
+        ? t.players.map((p) => ({
+            ...p,
+            photo: restoreValue(p.photo)
+          }))
+        : t.players
+    }))
+  };
+}
+
+function updateStatePayloadCache(rawState, storageMode) {
+  const version = Number(rawState?.version) || 0;
+  const publicState = buildPublicStateAndMedia(rawState);
+  const body = JSON.stringify({ state: publicState, storage: storageMode });
   const jsonBuf = Buffer.from(body, 'utf8');
   const gzipBuf = jsonBuf.length >= GZIP_MIN_BYTES ? zlib.gzipSync(jsonBuf, { level: 6 }) : null;
   const hash = crypto.createHash('sha1').update(jsonBuf).digest('hex').slice(0, 16);
   const etag = `"st-${version}-${hash}"`;
-  statePayloadCache = { version, jsonBuf, gzipBuf, etag };
+  statePayloadCache = { version, jsonBuf, gzipBuf, etag, publicState };
   return statePayloadCache;
 }
 
@@ -468,7 +568,35 @@ async function handleApi(req, res, pathname) {
       return;
     }
 
-    // Read public tournament state (pre-serialized + gzipped + ETag cached)
+    // Serve cached team logos & player photos as immutable binary images (huge win for 100+ viewers)
+    if (pathname.startsWith('/api/media/') && req.method === 'GET') {
+      const key = pathname.slice('/api/media/'.length).replace(/[^a-zA-Z0-9_-]/g, '');
+      const entry = mediaCache.get(key);
+      if (!entry) {
+        res.writeHead(404, { ...SECURITY_HEADERS, ...getCorsHeaders(req) });
+        res.end('Not found');
+        return;
+      }
+      const headers = {
+        'Content-Type': entry.contentType,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ETag: entry.etag,
+        ...SECURITY_HEADERS,
+        ...getCorsHeaders(req)
+      };
+      const ifNoneMatch = req.headers['if-none-match'];
+      if (ifNoneMatch && ifNoneMatch.split(',').map((s) => s.trim()).includes(entry.etag)) {
+        res.writeHead(304, headers);
+        res.end();
+        return;
+      }
+      headers['Content-Length'] = entry.buffer.length;
+      res.writeHead(200, headers);
+      res.end(entry.buffer);
+      return;
+    }
+
+    // Read public tournament state (lightweight, pre-serialized + gzipped + ETag cached)
     if (pathname === '/api/state' && req.method === 'GET') {
       const state = await db.getState();
       const version = Number(state?.version) || 0;
@@ -478,11 +606,21 @@ async function handleApi(req, res, pathname) {
       return sendCachedState(req, res);
     }
 
+    // Full state including embedded base64 photos (Admin-only, for JSON backups)
+    if (pathname === '/api/state/full' && req.method === 'GET') {
+      if (!(await isValidSession(req))) {
+        return sendJson(res, 401, { error: 'Admin authentication required' }, req);
+      }
+      const raw = await db.getState();
+      return sendJson(res, 200, { state: raw, storage: db.mode }, req);
+    }
+
     // Initialize state if database has none yet (first run seeding only)
     if (pathname === '/api/state/init' && req.method === 'POST') {
       const existing = await db.getState();
       if (existing) {
-        return sendJson(res, 200, { state: existing, initialized: false }, req);
+        const cache = updateStatePayloadCache(existing, db.mode);
+        return sendJson(res, 200, { state: cache.publicState, initialized: false }, req);
       }
       const body = await readJsonBody(req);
       const validationErr = validateStatePayload(body?.state);
@@ -491,12 +629,13 @@ async function handleApi(req, res, pathname) {
       }
       try {
         const saved = await db.saveState(body.state, { onlyIfEmpty: true });
-        updateStatePayloadCache(saved, db.mode);
-        broadcastEvent('state', { state: saved });
-        return sendJson(res, 201, { state: saved, initialized: true }, req);
+        const cache = updateStatePayloadCache(saved, db.mode);
+        broadcastEvent('state', { state: cache.publicState });
+        return sendJson(res, 201, { state: cache.publicState, initialized: true }, req);
       } catch (err) {
         if (err.code === 'ALREADY_INITIALIZED') {
-          return sendJson(res, 200, { state: err.latestState, initialized: false }, req);
+          const cache = updateStatePayloadCache(err.latestState, db.mode);
+          return sendJson(res, 200, { state: cache.publicState, initialized: false }, req);
         }
         throw err;
       }
@@ -590,20 +729,23 @@ async function handleApi(req, res, pathname) {
       }
 
       try {
-        const saved = await db.saveState(body.state, { expectedVersion });
-        updateStatePayloadCache(saved, db.mode);
-        broadcastEvent('state', { state: saved });
-        return sendJson(res, 200, { ok: true, state: saved }, req);
+        // Ensure media cache is hydrated before restoring unchanged /api/media/... URLs back to base64
+        await db.getState();
+        const hydrated = restoreMediaDataUrls(body.state);
+        const saved = await db.saveState(hydrated, { expectedVersion });
+        const cache = updateStatePayloadCache(saved, db.mode);
+        broadcastEvent('state', { state: cache.publicState });
+        return sendJson(res, 200, { ok: true, state: cache.publicState }, req);
       } catch (err) {
         if (err.code === 'VERSION_CONFLICT') {
-          updateStatePayloadCache(err.latestState, db.mode);
+          const cache = updateStatePayloadCache(err.latestState, db.mode);
           return sendJson(
             res,
             409,
             {
               error: err.message,
               code: 'VERSION_CONFLICT',
-              state: err.latestState
+              state: cache.publicState
             },
             req
           );

@@ -18,6 +18,17 @@ export function esc(val) {
     .replace(/'/g, '&#39;');
 }
 
+export function resolveMediaUrl(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/media/')) {
+    const base = (window.BPL_CONFIG?.API_BASE || '').trim().replace(/\/+$/, '');
+    return `${base}${trimmed}`;
+  }
+  return trimmed;
+}
+
 export function isSafeImageUrl(url) {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
@@ -32,7 +43,7 @@ export function isSafeImageUrl(url) {
 
 export function teamAvatar(team, size = '') {
   if (isSafeImageUrl(team?.logo)) {
-    return `<img class="team-avatar team-logo-img ${size}" src="${esc(team.logo)}" alt="${esc(team.name || 'Team')}" loading="lazy" decoding="async" />`;
+    return `<img class="team-avatar team-logo-img ${size}" src="${esc(resolveMediaUrl(team.logo))}" alt="${esc(team.name || 'Team')}" loading="lazy" decoding="async" />`;
   }
   const bg = team?.color || '#009270';
   const short = getTeamShort(team);
@@ -41,7 +52,7 @@ export function teamAvatar(team, size = '') {
 
 export function playerAvatar(photo, name, size = 'sm') {
   if (isSafeImageUrl(photo)) {
-    return `<img class="player-avatar ${size}" src="${esc(photo)}" alt="${esc(name || 'Player')}" loading="lazy" decoding="async" />`;
+    return `<img class="player-avatar ${size}" src="${esc(resolveMediaUrl(photo))}" alt="${esc(name || 'Player')}" loading="lazy" decoding="async" />`;
   }
   const initials = String(name || 'P')
     .trim()
@@ -353,10 +364,10 @@ function renderLiveOverviewCard(match, state) {
         currentLiveInn && (striker || nonStriker || bowler)
           ? `<div class="live-ov-crease">
                <div class="live-ov-crease-batters">
-                 ${striker ? `<span class="crease-chip striker"><strong>${esc(striker.name)}*</strong> ${striker.runs}(${striker.balls})</span>` : ''}
-                 ${nonStriker ? `<span class="crease-chip">${esc(nonStriker.name)} ${nonStriker.runs}(${nonStriker.balls})</span>` : ''}
+                 ${striker ? `<span class="crease-chip striker">${playerAvatar(striker.photo, striker.name, 'xs')}<strong>${esc(striker.name)}*</strong> ${striker.runs}(${striker.balls})</span>` : ''}
+                 ${nonStriker ? `<span class="crease-chip">${playerAvatar(nonStriker.photo, nonStriker.name, 'xs')}${esc(nonStriker.name)} ${nonStriker.runs}(${nonStriker.balls})</span>` : ''}
                </div>
-               ${bowler ? `<span class="crease-chip bowler">🎯 ${esc(bowler.name)} <strong>${bowler.wickets}-${bowler.runs}</strong> (${esc(bowler.oversText)})</span>` : ''}
+               ${bowler ? `<span class="crease-chip bowler">${playerAvatar(bowler.photo, bowler.name, 'xs')}${esc(bowler.name)} <strong>${bowler.wickets}-${bowler.runs}</strong> (${esc(bowler.oversText)})</span>` : ''}
              </div>`
           : ''
       }
@@ -426,7 +437,7 @@ function renderMatchLiveTab(match, summary) {
                 ? allBat
                     .map(
                       (b) => `<div class="summary-stat-row">
-                        <span><strong>${esc(b.name)}</strong></span>
+                        <div class="player-cell">${playerAvatar(b.photo, b.name, 'sm')}<strong>${esc(b.name)}</strong></div>
                         <span class="tabular"><strong>${b.runs}</strong> (${b.balls})</span>
                       </div>`
                     )
@@ -441,7 +452,7 @@ function renderMatchLiveTab(match, summary) {
                 ? allBowl
                     .map(
                       (bw) => `<div class="summary-stat-row">
-                        <span><strong>${esc(bw.name)}</strong></span>
+                        <div class="player-cell">${playerAvatar(bw.photo, bw.name, 'sm')}<strong>${esc(bw.name)}</strong></div>
                         <span class="tabular"><strong>${bw.wickets}/${bw.runs}</strong> (${esc(bw.oversText)})</span>
                       </div>`
                     )
@@ -498,7 +509,7 @@ function renderMatchLiveTab(match, summary) {
                 ? creaseBatters
                     .map(
                       (b) => `<tr>
-                        <td><span class="batter-name ${b.isStriker ? 'striker' : ''}">${esc(b.name)}${b.isStriker ? ' *' : ''}</span></td>
+                        <td><div class="player-cell">${playerAvatar(b.photo, b.name, 'sm')}<span class="batter-name ${b.isStriker ? 'striker' : ''}">${esc(b.name)}${b.isStriker ? ' *' : ''}</span></div></td>
                         <td class="num"><strong>${b.runs}</strong></td>
                         <td class="num">${b.balls}</td>
                         <td class="num">${b.fours}</td>
@@ -531,7 +542,7 @@ function renderMatchLiveTab(match, summary) {
                    </thead>
                    <tbody>
                      <tr>
-                       <td><strong>${esc(currentBowler.name)}</strong> <span class="badge badge-live" style="font-size:0.58rem;padding:1px 5px;margin-left:3px;">Live</span></td>
+                       <td><div class="player-cell">${playerAvatar(currentBowler.photo, currentBowler.name, 'sm')}<div><strong>${esc(currentBowler.name)}</strong> <span class="badge badge-live" style="font-size:0.58rem;padding:1px 5px;margin-left:3px;">Live</span></div></div></td>
                        <td class="num">${esc(currentBowler.oversText)}</td>
                        <td class="num">${currentBowler.maidens}</td>
                        <td class="num">${currentBowler.runs}</td>
@@ -995,30 +1006,39 @@ export function renderViewStats(state) {
 
     <div class="grid-3" style="margin-bottom:18px;">
       <div class="cap-card cap-orange">
-        <div>
-          <span class="badge" style="background:rgba(245,158,11,0.22);color:var(--gold-bright);">🧢 Orange Cap</span>
-          <h3 style="margin:8px 0 2px;font-family:var(--font-display);">${orange ? esc(orange.name) : '—'}</h3>
-          <span style="font-size:0.8rem;color:var(--text-2);">${orange ? `${esc(orange.team?.name)} · SR ${formatRate(orange.sr)}` : 'No runs yet'}</span>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          ${orange ? playerAvatar(orange.photo, orange.name, 'lg') : ''}
+          <div style="min-width:0;">
+            <span class="badge" style="background:rgba(245,158,11,0.22);color:var(--gold-bright);">🧢 Orange Cap</span>
+            <h3 style="margin:6px 0 2px;font-family:var(--font-display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${orange ? esc(orange.name) : '—'}</h3>
+            <span style="font-size:0.8rem;color:var(--text-2);">${orange ? `${esc(orange.team?.name)} · SR ${formatRate(orange.sr)}` : 'No runs yet'}</span>
+          </div>
         </div>
         <div class="cap-big" style="color:var(--gold-bright);">${orange ? orange.runs : 0}<small style="display:block;font-size:0.7rem;color:var(--text-2);font-weight:600;text-align:right;">RUNS</small></div>
       </div>
 
       <div class="cap-card cap-purple">
-        <div>
-          <span class="badge" style="background:rgba(167,139,250,0.25);color:#ddd6fe;">🎯 Purple Cap</span>
-          <h3 style="margin:8px 0 2px;font-family:var(--font-display);">${purple ? esc(purple.name) : '—'}</h3>
-          <span style="font-size:0.8rem;color:var(--text-2);">${purple ? `${esc(purple.team?.name)} · Econ ${formatRate(purple.econ)}` : 'No wickets yet'}</span>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          ${purple ? playerAvatar(purple.photo, purple.name, 'lg') : ''}
+          <div style="min-width:0;">
+            <span class="badge" style="background:rgba(167,139,250,0.25);color:#6d28d9;">🎯 Purple Cap</span>
+            <h3 style="margin:6px 0 2px;font-family:var(--font-display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${purple ? esc(purple.name) : '—'}</h3>
+            <span style="font-size:0.8rem;color:var(--text-2);">${purple ? `${esc(purple.team?.name)} · Econ ${formatRate(purple.econ)}` : 'No wickets yet'}</span>
+          </div>
         </div>
-        <div class="cap-big" style="color:#c4b5fd;">${purple ? purple.wickets : 0}<small style="display:block;font-size:0.7rem;color:var(--text-2);font-weight:600;text-align:right;">WKTS</small></div>
+        <div class="cap-big" style="color:#6d28d9;">${purple ? purple.wickets : 0}<small style="display:block;font-size:0.7rem;color:var(--text-2);font-weight:600;text-align:right;">WKTS</small></div>
       </div>
 
       <div class="cap-card cap-six">
-        <div>
-          <span class="badge" style="background:rgba(56,189,248,0.22);color:#7dd3fc;">💥 Sixes King</span>
-          <h3 style="margin:8px 0 2px;font-family:var(--font-display);">${sixKing ? esc(sixKing.name) : '—'}</h3>
-          <span style="font-size:0.8rem;color:var(--text-2);">${sixKing ? `${esc(sixKing.team?.name)} · ${sixKing.fours} fours` : 'No sixes yet'}</span>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          ${sixKing ? playerAvatar(sixKing.photo, sixKing.name, 'lg') : ''}
+          <div style="min-width:0;">
+            <span class="badge" style="background:rgba(56,189,248,0.22);color:#0369a1;">💥 Sixes King</span>
+            <h3 style="margin:6px 0 2px;font-family:var(--font-display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${sixKing ? esc(sixKing.name) : '—'}</h3>
+            <span style="font-size:0.8rem;color:var(--text-2);">${sixKing ? `${esc(sixKing.team?.name)} · ${sixKing.fours} fours` : 'No sixes yet'}</span>
+          </div>
         </div>
-        <div class="cap-big" style="color:#7dd3fc;">${sixKing ? sixKing.sixes : 0}<small style="display:block;font-size:0.7rem;color:var(--text-2);font-weight:600;text-align:right;">SIXES</small></div>
+        <div class="cap-big" style="color:#0369a1;">${sixKing ? sixKing.sixes : 0}<small style="display:block;font-size:0.7rem;color:var(--text-2);font-weight:600;text-align:right;">SIXES</small></div>
       </div>
     </div>
 

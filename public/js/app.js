@@ -423,14 +423,30 @@ function bindAdminEvents(root) {
           navigate('view/live');
         });
       } else if (action === 'export-json') {
-        const blob = new Blob([JSON.stringify(store.state, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `bpl-tournament-backup-${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        toast('Backup downloaded!');
+        (async () => {
+          let backupState = store.state;
+          if (store.mode === 'server' && store.token) {
+            try {
+              const base = (window.BPL_CONFIG?.API_BASE || '').trim().replace(/\/+$/, '');
+              const res = await fetch(`${base}/api/state/full`, {
+                headers: { 'x-admin-token': store.token },
+                cache: 'no-store'
+              });
+              if (res.ok) {
+                const full = await res.json();
+                if (full?.state) backupState = full.state;
+              }
+            } catch (_) {}
+          }
+          const blob = new Blob([JSON.stringify(backupState, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `bpl-tournament-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          toast('Backup downloaded!');
+        })();
       } else if (action === 'clear-matches') {
         if (!confirm('Clear ALL matches and scorecards? Teams and players will be kept.')) return;
         mutateState((next) => {
