@@ -1,6 +1,7 @@
 // BPL Turf Cricket Tournament - App Controller, Router & Interactive Modals
 import {
   computeInnings,
+  computePlayerProfile,
   computeResultText,
   createNewInnings,
   formatOvers,
@@ -17,6 +18,7 @@ import { store } from './store.js';
 import {
   esc,
   renderFullScorecard,
+  renderPlayerProfileModal,
   renderViewLive,
   renderViewMatches,
   renderViewPoints,
@@ -41,6 +43,7 @@ const ui = {
   section: 'live',       // view: live|points|matches|stats|scorecard ; admin: scorer|teams|matches|settings
   selectedMatchId: null,
   matchTab: null,        // null (auto) | 'live' | 'scorecard' | 'squads' | 'overs'
+  showAllCommentary: false,
   scorecardInnings: null,
   matchFilter: 'all',
   pointsGroup: 'ALL',
@@ -318,6 +321,7 @@ function bindCommonNav(container) {
     const openIt = () => {
       ui.selectedMatchId = el.dataset.openMatch;
       ui.matchTab = null;
+      ui.showAllCommentary = false;
       ui.scorecardInnings = null;
       navigate(`view/scorecard/${el.dataset.openMatch}`);
     };
@@ -333,8 +337,46 @@ function bindCommonNav(container) {
   });
 }
 
+function openPlayerProfileModal(playerId) {
+  const profile = computePlayerProfile(store.state, playerId);
+  if (!profile) {
+    toast('Player stats not found', 'warn');
+    return;
+  }
+  openModal('Player Profile', renderPlayerProfileModal(profile), (dialog) => {
+    dialog.querySelectorAll('[data-profile-match]').forEach((row) => {
+      const goMatch = () => {
+        const matchId = row.dataset.profileMatch;
+        closeModal();
+        ui.selectedMatchId = matchId;
+        ui.matchTab = null;
+        ui.showAllCommentary = false;
+        ui.scorecardInnings = null;
+        navigate(`view/scorecard/${matchId}`);
+      };
+      row.addEventListener('click', goMatch);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          goMatch();
+        }
+      });
+    });
+  });
+}
+
 function bindViewEvents(root) {
   bindCommonNav(root);
+  root.querySelectorAll('[data-open-player]').forEach((el) => {
+    const openIt = () => openPlayerProfileModal(el.dataset.openPlayer);
+    el.addEventListener('click', openIt);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openIt();
+      }
+    });
+  });
   root.querySelectorAll('[data-match-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextTab = btn.dataset.matchTab;
@@ -345,6 +387,12 @@ function bindViewEvents(root) {
           history.replaceState(null, '', nextHash);
         }
       }
+      render();
+    });
+  });
+  root.querySelectorAll('[data-toggle-commentary]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.showAllCommentary = !ui.showAllCommentary;
       render();
     });
   });
