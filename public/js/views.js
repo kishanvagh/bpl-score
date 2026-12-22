@@ -544,9 +544,18 @@ function renderMatchLiveTab(match, summary, ui) {
     `;
   }
 
-  // Live match tab: Cricbuzz-style crease batting + current bowler + last wicket + recent overs
+  // Live match tab: Cricbuzz-style crease batting + current bowler + last wicket + commentary
   const creaseBatters = currentInn.batters.filter((b) => b.onCrease);
   const currentBowler = currentInn.bowlers.find((bw) => bw.playerId === currentInn.bowlerId) || null;
+  const prevBowler = currentInn.bowlers.find((bw) => bw.playerId === currentInn.previousOverBowlerId) || null;
+  const displayBowler = currentBowler
+    ? { ...currentBowler, isCurrent: true }
+    : prevBowler
+    ? { ...prevBowler, isCurrent: false }
+    : currentInn.bowlers.length
+    ? { ...currentInn.bowlers[currentInn.bowlers.length - 1], isCurrent: false }
+    : null;
+  const liveBowlers = displayBowler ? [displayBowler] : [];
   const lastWicket = currentInn.fow.length ? currentInn.fow[currentInn.fow.length - 1] : null;
 
   return `
@@ -582,7 +591,7 @@ function renderMatchLiveTab(match, summary, ui) {
               creaseBatters.length
                 ? creaseBatters
                     .map(
-                      (b) => `<tr>
+                      (b) => `<tr class="${b.playerId ? 'player-clickable' : ''}" ${b.playerId ? `data-open-player="${esc(b.playerId)}" role="button" tabindex="0"` : ''}>
                         <td><div class="player-cell">${playerAvatar(b.photo, b.name, 'sm')}<span class="batter-name ${b.isStriker ? 'striker' : ''}">${esc(b.name)}${b.isStriker ? ' *' : ''}</span></div></td>
                         <td class="num"><strong>${b.runs}</strong></td>
                         <td class="num">${b.balls}</td>
@@ -598,37 +607,41 @@ function renderMatchLiveTab(match, summary, ui) {
         </table>
       </div>
 
-      ${
-        currentBowler
-          ? `<div style="margin-top:12px;">
-               <div class="mini-section-label">Bowler — ${esc(currentInn.bowlingTeam?.name || 'Bowling')}</div>
-               <div class="table-wrap">
-                 <table class="data-table scorecard-table">
-                   <thead>
-                     <tr>
-                       <th>Bowler</th>
-                       <th class="num">O</th>
-                       <th class="num">M</th>
-                       <th class="num">R</th>
-                       <th class="num">W</th>
-                       <th class="num">Econ</th>
-                     </tr>
-                   </thead>
-                   <tbody>
-                     <tr>
-                       <td><div class="player-cell">${playerAvatar(currentBowler.photo, currentBowler.name, 'sm')}<div><strong>${esc(currentBowler.name)}</strong> <span class="badge badge-live" style="font-size:0.58rem;padding:1px 5px;margin-left:3px;">Live</span></div></div></td>
-                       <td class="num">${esc(currentBowler.oversText)}</td>
-                       <td class="num">${currentBowler.maidens}</td>
-                       <td class="num">${currentBowler.runs}</td>
-                       <td class="num"><strong>${currentBowler.wickets}</strong></td>
-                       <td class="num">${formatRate(currentBowler.econ)}</td>
-                     </tr>
-                   </tbody>
-                 </table>
-               </div>
-             </div>`
-          : ''
-      }
+      <div style="margin-top:12px;">
+        <div class="mini-section-label">🎯 Bowler — ${esc(currentInn.bowlingTeam?.name || 'Bowling')}${!currentBowler && liveBowlers.length ? ' (Between overs)' : ''}</div>
+        <div class="table-wrap">
+          <table class="data-table scorecard-table">
+            <thead>
+              <tr>
+                <th>Bowler</th>
+                <th class="num">O</th>
+                <th class="num">M</th>
+                <th class="num">R</th>
+                <th class="num">W</th>
+                <th class="num">Econ</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                liveBowlers.length
+                  ? liveBowlers
+                      .map(
+                        (bw) => `<tr class="${bw.playerId ? 'player-clickable' : ''}" ${bw.playerId ? `data-open-player="${esc(bw.playerId)}" role="button" tabindex="0"` : ''}>
+                          <td><div class="player-cell">${playerAvatar(bw.photo, bw.name, 'sm')}<span class="batter-name ${bw.isCurrent ? 'striker' : ''}">${esc(bw.name)}${bw.isCurrent ? ' *' : ''}</span></div></td>
+                          <td class="num">${esc(bw.oversText)}</td>
+                          <td class="num">${bw.maidens}</td>
+                          <td class="num">${bw.runs}</td>
+                          <td class="num"><strong>${bw.wickets}</strong></td>
+                          <td class="num">${formatRate(bw.econ)}</td>
+                        </tr>`
+                      )
+                      .join('')
+                  : `<tr><td colspan="6" style="text-align:center;color:var(--text-3);">Waiting for bowler…</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       ${
         lastWicket
