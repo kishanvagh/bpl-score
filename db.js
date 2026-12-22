@@ -134,6 +134,7 @@ class Database {
           salt: doc.salt,
           pinHash: doc.pinHash,
           isDefaultPin: Boolean(doc.isDefaultPin),
+          authVersion: Number(doc.authVersion) || 0,
           updatedAt: doc.updatedAt
         };
         return this.authCache;
@@ -274,16 +275,17 @@ class Database {
   }
 
   // ---- Sessions ----
-  async createSession(token, expiresAt) {
+  async createSession(token, expiresAt, authVersion = 0) {
     if (this.isMongo()) {
       await this.sessionsCol.insertOne({
         _id: token,
         expiresAt,
-        expiresAtDate: new Date(expiresAt)
+        expiresAtDate: new Date(expiresAt),
+        authVersion: Number(authVersion) || 0
       });
       return;
     }
-    this.memSessions.set(token, { expiresAt });
+    this.memSessions.set(token, { expiresAt, authVersion: Number(authVersion) || 0 });
   }
 
   async getSession(token) {
@@ -302,7 +304,10 @@ class Database {
       );
       return;
     }
-    this.memSessions.set(token, { expiresAt });
+    const existing = this.memSessions.get(token);
+    if (existing) {
+      this.memSessions.set(token, { ...existing, expiresAt });
+    }
   }
 
   async deleteSession(token) {

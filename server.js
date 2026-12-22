@@ -302,6 +302,7 @@ async function ensureAuth() {
     salt,
     pinHash: await hashPinScrypt(DEFAULT_PIN, salt),
     isDefaultPin: !ENV_PIN,
+    authVersion: Date.now(),
     updatedAt: new Date().toISOString()
   };
   await db.saveAuth(auth);
@@ -336,30 +337,41 @@ async function verifyPin(pin) {
 }
 
 async function saveNewPin(newPin) {
+  const existing = await ensureAuth();
   const salt = crypto.randomBytes(16).toString('hex');
+  const nextAuthVersion = Math.max(Date.now(), (Number(existing?.authVersion) || 0) + 1);
   const auth = {
     salt,
     pinHash: await hashPinScrypt(newPin, salt),
     isDefaultPin: false,
+    authVersion: nextAuthVersion,
     updatedAt: new Date().toISOString()
   };
   await db.saveAuth(auth);
   return auth;
 }
 
-async function createSession() {
+async function createSession(authVersion = null) {
+  const ver = authVersion !== null ? Number(authVersion) || 0 : Number((await ensureAuth())?.authVersion) || 0;
   const token = crypto.randomBytes(24).toString('hex');
-  await db.createSession(token, Date.now() + SESSION_TTL_MS);
+  await db.createSession(token, Date.now() + SESSION_TTL_MS, ver);
   return token;
 }
 
 async function isValidSession(req) {
   const token = req.headers['x-admin-token'];
   if (!token || typeof token !== 'string' || token.length < 16) return false;
-  const session = await db.getSession(token);
+  const [session, auth] = await Promise.all([db.getSession(token), ensureAuth()]);
   if (!session) return false;
   const now = Date.now();
   if (now > session.expiresAt) {
+    await db.deleteSession(token);
+    return false;
+  }
+  // Reject any token issued before the latest Admin PIN change
+  const currentAuthVersion = Number(auth?.authVersion) || 0;
+  const sessionAuthVersion = Number(session.authVersion) || 0;
+  if (currentAuthVersion > 0 && sessionAuthVersion !== currentAuthVersion) {
     await db.deleteSession(token);
     return false;
   }
@@ -516,6 +528,7 @@ async function handleApi(req, res, pathname) {
         storage: db.mode,
         hasState: meta.hasState,
         version: meta.version,
+        authVersion: Number(auth.authVersion) || 0,
         isDefaultPin: Boolean(auth.isDefaultPin),
         clients: sseClients.size,
         serverTime: new Date().toISOString()
@@ -524,8 +537,8 @@ async function handleApi(req, res, pathname) {
 
     // Lightweight version check for fallback polling (served from cache)
     if (pathname === '/api/state/version' && req.method === 'GET') {
-      const meta = await db.getStateMeta();
-      return sendJson(res, 200, meta, req);
+      const [meta, auth] = await Promise.all([db.getStateMeta(), ensureAuth()]);
+      return sendJson(res, 200, { ...meta, authVersion: Number(auth.authVersion) || 0 }, req);
     }
 
     // Real-time SSE stream
@@ -534,6 +547,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 503, { error: 'Live stream busy. Retrying via polling.' }, req);
       }
 
+      const auth = await ensureAuth();
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -543,7 +557,13 @@ async function handleApi(req, res, pathname) {
         ...getCorsHeaders(req)
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), version: statePayloadCache?.version || 0 })}\n\n`);
+      res.write(
+        `event: connected\ndata: ${JSON.stringify({
+          ts: Date.now(),
+          version: statePayloadCache?.version || 0,
+          authVersion: Number(auth.authVersion) || 0
+        })}\n\n`
+      );
 
       const entry = { res, keepAlive: null };
       sseClients.add(entry);
@@ -663,11 +683,13 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 401, { error: 'Incorrect Admin PIN' }, req);
       }
       clearLoginAttempts(ip);
-      const token = await createSession();
       const auth = await ensureAuth();
+      const authVersion = Number(auth.authVersion) || 0;
+      const token = await createSession(authVersion);
       return sendJson(res, 200, {
         ok: true,
         token,
+        authVersion,
         isDefaultPin: Boolean(auth.isDefaultPin)
       }, req);
     }
@@ -678,6 +700,7 @@ async function handleApi(req, res, pathname) {
       const auth = await ensureAuth();
       return sendJson(res, ok ? 200 : 401, {
         ok,
+        authVersion: Number(auth.authVersion) || 0,
         isDefaultPin: Boolean(auth.isDefaultPin)
       }, req);
     }
@@ -689,7 +712,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, { ok: true }, req);
     }
 
-    // Admin Change PIN (invalidates all old sessions & issues a fresh one)
+    // Admin Change PIN (locks admin on ALL devices immediately — including this one)
     if (pathname === '/api/auth/change-pin' && req.method === 'POST') {
       if (!(await isValidSession(req))) {
         return sendJson(res, 401, { error: 'Admin authentication required' }, req);
@@ -703,10 +726,23 @@ async function handleApi(req, res, pathname) {
       if (newPin.length < 4 || newPin.length > 32) {
         return sendJson(res, 400, { error: 'New PIN must be 4 to 32 characters' }, req);
       }
-      await saveNewPin(newPin);
+      const updatedAuth = await saveNewPin(newPin);
       await db.deleteAllSessions();
-      const freshToken = await createSession();
-      return sendJson(res, 200, { ok: true, isDefaultPin: false, token: freshToken }, req);
+      broadcastEvent('auth_changed', {
+        ts: Date.now(),
+        authVersion: Number(updatedAuth.authVersion) || 0
+      });
+      return sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          isDefaultPin: false,
+          loggedOutAll: true,
+          authVersion: Number(updatedAuth.authVersion) || 0
+        },
+        req
+      );
     }
 
     // Update tournament state (Admin only + optimistic concurrency check)

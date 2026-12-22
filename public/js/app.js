@@ -661,7 +661,7 @@ function bindAdminEvents(root) {
     try {
       await store.changePin(f.currentPin.value.trim(), f.newPin.value.trim());
       f.reset();
-      toast('Admin PIN updated!');
+      toast('Admin PIN updated! Admin locked on all devices — please log in with your new PIN.');
     } catch (err) {
       toast(err.message || 'Failed to update PIN', 'error');
     }
@@ -1771,6 +1771,10 @@ document.addEventListener('focusout', () => {
       render();
     }
   }, 150);
+});
+
+store.onAuthLocked((reason) => {
+  toast(reason, 'warn');
 });
 
 store.subscribe(() => {

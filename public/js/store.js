@@ -4,6 +4,7 @@ import { createSeedState } from './seed.js';
 const LOCAL_STATE_KEY = 'bpl_turf_tournament_state_v1';
 const LOCAL_PIN_KEY = 'bpl_turf_admin_pin_v1';
 const TOKEN_KEY = 'bpl_turf_admin_token_v1';
+const AUTH_VER_KEY = 'bpl_turf_admin_auth_ver_v1';
 const DEFAULT_PIN = 'bpl2026';
 
 function apiUrl(path) {
@@ -19,7 +20,9 @@ export const store = {
   isAdmin: false,
   isDefaultPin: true,
   token: localStorage.getItem(TOKEN_KEY) || '',
+  authVersion: Number(localStorage.getItem(AUTH_VER_KEY)) || 0,
   listeners: new Set(),
+  authLockedListeners: new Set(),
   eventSource: null,
   pollTimer: null,
   pollDelayMs: 5000,
@@ -29,6 +32,44 @@ export const store = {
   subscribe(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  },
+
+  onAuthLocked(fn) {
+    this.authLockedListeners.add(fn);
+    return () => this.authLockedListeners.delete(fn);
+  },
+
+  forceLockAdmin(reason = '', { notify = true } = {}) {
+    const wasAdmin = this.isAdmin || Boolean(this.token);
+    this.isAdmin = false;
+    this.token = '';
+    this.authVersion = 0;
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(AUTH_VER_KEY);
+    sessionStorage.removeItem('bpl_local_admin');
+    if (wasAdmin && notify && reason) {
+      for (const fn of this.authLockedListeners) {
+        try {
+          fn(reason);
+        } catch (_) {}
+      }
+    }
+    this.emit();
+  },
+
+  checkServerAuthVersion(serverAuthVersion, reason = 'Admin PIN was changed. Please log in with the new PIN.') {
+    const serverVer = Number(serverAuthVersion) || 0;
+    if (!serverVer) return;
+    if (this.isAdmin || this.token) {
+      if (this.authVersion > 0 && serverVer !== this.authVersion) {
+        this.forceLockAdmin(reason, { notify: true });
+        return;
+      }
+      if (!this.authVersion) {
+        this.authVersion = serverVer;
+        localStorage.setItem(AUTH_VER_KEY, String(serverVer));
+      }
+    }
   },
 
   emit() {
@@ -101,10 +142,12 @@ export const store = {
           const vData = await vRes.json();
           this.isAdmin = true;
           this.isDefaultPin = Boolean(vData.isDefaultPin);
+          if (vData.authVersion) {
+            this.authVersion = Number(vData.authVersion) || 0;
+            localStorage.setItem(AUTH_VER_KEY, String(this.authVersion));
+          }
         } else {
-          this.token = '';
-          this.isAdmin = false;
-          localStorage.removeItem(TOKEN_KEY);
+          this.forceLockAdmin('', { notify: false });
         }
       }
 
@@ -171,6 +214,9 @@ export const store = {
       const metaRes = await fetch(apiUrl('/api/state/version'), { cache: 'no-store' });
       if (!metaRes.ok) return false;
       const meta = await metaRes.json();
+      if (meta.authVersion) {
+        this.checkServerAuthVersion(meta.authVersion);
+      }
       const curVersion = Number(this.state?.version) || 0;
       const serverVersion = Number(meta.version) || 0;
       if (meta.hasState && serverVersion > curVersion) {
@@ -206,6 +252,9 @@ export const store = {
         this.pollDelayMs = 5000;
         try {
           const payload = JSON.parse(ev.data || '{}');
+          if (payload.authVersion) {
+            this.checkServerAuthVersion(payload.authVersion);
+          }
           const serverVer = Number(payload.version) || 0;
           const localVer = Number(this.state?.version) || 0;
           if (serverVer > localVer) {
@@ -213,6 +262,11 @@ export const store = {
           }
         } catch (_) {}
         if (wasOffline) this.emit();
+      });
+
+      es.addEventListener('auth_changed', () => {
+        // Immediately lock Admin Panel on this device when the PIN is changed anywhere
+        this.forceLockAdmin('Admin PIN was changed. Please log in with the new PIN.', { notify: true });
       });
 
       es.addEventListener('state', (ev) => {
@@ -276,10 +330,7 @@ export const store = {
         })
       });
       if (res.status === 401) {
-        this.isAdmin = false;
-        this.token = '';
-        localStorage.removeItem(TOKEN_KEY);
-        this.emit();
+        this.forceLockAdmin('', { notify: false });
         throw new Error('Session expired. Please log in to Admin Panel again.');
       }
       if (res.status === 409) {
@@ -318,7 +369,13 @@ export const store = {
       this.token = data.token;
       this.isAdmin = true;
       this.isDefaultPin = Boolean(data.isDefaultPin);
+      this.authVersion = Number(data.authVersion) || 0;
       localStorage.setItem(TOKEN_KEY, this.token);
+      if (this.authVersion) {
+        localStorage.setItem(AUTH_VER_KEY, String(this.authVersion));
+      } else {
+        localStorage.removeItem(AUTH_VER_KEY);
+      }
       this.emit();
       return true;
     }
@@ -340,11 +397,7 @@ export const store = {
         headers: { 'x-admin-token': this.token }
       }).catch(() => {});
     }
-    this.isAdmin = false;
-    this.token = '';
-    localStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem('bpl_local_admin');
-    this.emit();
+    this.forceLockAdmin('', { notify: false });
   },
 
   async changePin(currentPin, newPin) {
@@ -361,12 +414,9 @@ export const store = {
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Could not update PIN');
       }
-      if (data.token) {
-        this.token = data.token;
-        localStorage.setItem(TOKEN_KEY, this.token);
-      }
       this.isDefaultPin = false;
-      this.emit();
+      // Lock admin immediately on THIS device too (server already revoked all sessions & notified other devices)
+      this.forceLockAdmin('', { notify: false });
       return true;
     }
     const stored = localStorage.getItem(LOCAL_PIN_KEY) || DEFAULT_PIN;
@@ -374,7 +424,7 @@ export const store = {
     if (String(newPin).length < 4) throw new Error('New PIN must be at least 4 characters');
     localStorage.setItem(LOCAL_PIN_KEY, String(newPin));
     this.isDefaultPin = false;
-    this.emit();
+    this.forceLockAdmin('', { notify: false });
     return true;
   },
 

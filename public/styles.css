@@ -132,14 +132,15 @@ code {
 .brand-badge {
   width: 38px;
   height: 38px;
-  border-radius: 8px;
-  background: #081829;
+  border-radius: 50%;
+  background: #ffffff;
   color: #ffffff;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
 
 .brand-logo-img {
@@ -1895,7 +1896,7 @@ table.data-table tr.qualify-cut td {
   body { padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
   .container { padding: 12px 12px 24px; }
   .topbar-inner { padding: 8px 12px; gap: 8px; }
-  .brand-badge { width: 34px; height: 34px; border-radius: 7px; }
+  .brand-badge { width: 34px; height: 34px; border-radius: 50%; }
   .brand-title { font-size: 0.96rem; }
   .brand-sub { display: none; }
   .sync-pill { padding: 4px 7px; }
