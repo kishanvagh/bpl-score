@@ -250,7 +250,7 @@ export function renderAdminScorer(state, ui) {
 
           <div style="margin-top:12px;">
             <div style="font-size:0.68rem;color:var(--text-2);text-transform:uppercase;letter-spacing:0.06em;font-weight:700;margin-bottom:5px;">This Over / Recent</div>
-            <div class="ball-strip">
+            <div class="ball-strip" id="scorerBallStrip">
               ${
                 recent.length
                   ? renderBallPills(recent.slice(-12), true)

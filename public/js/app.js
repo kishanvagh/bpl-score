@@ -293,6 +293,15 @@ function render() {
   root.querySelectorAll('.filter-pills').forEach((el, idx) => {
     if (pillScrolls[idx]) el.scrollLeft = pillScrolls[idx];
   });
+
+  // Always keep the admin scorer over bar scrolled to the current / latest ball
+  const scorerStrip = root.querySelector('#scorerBallStrip');
+  if (scorerStrip) {
+    scorerStrip.scrollLeft = scorerStrip.scrollWidth;
+    requestAnimationFrame(() => {
+      scorerStrip.scrollLeft = scorerStrip.scrollWidth;
+    });
+  }
 }
 
 async function mutateState(fn, successMsg = null) {
