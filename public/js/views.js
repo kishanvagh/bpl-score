@@ -5,6 +5,7 @@ import {
   computeTournamentStats,
   formatNRR,
   formatRate,
+  getMatchSlotLabel,
   getMatchSummary,
   getTeamById,
   getTeamShort
@@ -111,14 +112,14 @@ function renderMatchCard(match, state) {
       <div class="match-card-row">
         <div class="match-card-team">
           ${teamAvatar(teamA, 'sm')}
-          <span>${esc(teamA?.name || 'Team A')}</span>
+          <span>${esc(teamA?.name || getMatchSlotLabel(match, 'A'))}</span>
         </div>
         <div class="match-card-score">${scoreFor(match.teamAId)}</div>
       </div>
       <div class="match-card-row">
         <div class="match-card-team">
           ${teamAvatar(teamB, 'sm')}
-          <span>${esc(teamB?.name || 'Team B')}</span>
+          <span>${esc(teamB?.name || getMatchSlotLabel(match, 'B'))}</span>
         </div>
         <div class="match-card-score">${scoreFor(match.teamBId)}</div>
       </div>
@@ -334,14 +335,14 @@ function renderLiveOverviewCard(match, state) {
         <div class="live-ov-team-row">
           <div class="live-ov-team-left">
             ${teamAvatar(teamA, 'sm')}
-            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamAId ? 'batting' : ''}">${esc(teamA?.name || 'Team A')}${currentLiveInn?.battingTeamId === match.teamAId ? ' *' : ''}</span>
+            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamAId ? 'batting' : ''}">${esc(teamA?.name || getMatchSlotLabel(match, 'A'))}${currentLiveInn?.battingTeamId === match.teamAId ? ' *' : ''}</span>
           </div>
           ${scoreFor(match.teamAId)}
         </div>
         <div class="live-ov-team-row">
           <div class="live-ov-team-left">
             ${teamAvatar(teamB, 'sm')}
-            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamBId ? 'batting' : ''}">${esc(teamB?.name || 'Team B')}${currentLiveInn?.battingTeamId === match.teamBId ? ' *' : ''}</span>
+            <span class="live-ov-team-name ${currentLiveInn?.battingTeamId === match.teamBId ? 'batting' : ''}">${esc(teamB?.name || getMatchSlotLabel(match, 'B'))}${currentLiveInn?.battingTeamId === match.teamBId ? ' *' : ''}</span>
           </div>
           ${scoreFor(match.teamBId)}
         </div>
@@ -810,7 +811,7 @@ export function renderFullScorecard(match, state, ui) {
   const defaultTab = match.status === 'live' ? 'live' : match.status === 'upcoming' ? 'squads' : 'scorecard';
   const activeTab = ['live', 'scorecard', 'squads', 'overs'].includes(ui.matchTab) ? ui.matchTab : defaultTab;
 
-  const sideScore = (teamId, alignRight = false) => {
+  const sideScore = (teamId, alignRight = false, side = 'A') => {
     const team = getTeamById(state, teamId);
     const inn = inn1?.battingTeamId === teamId ? inn1 : inn2?.battingTeamId === teamId ? inn2 : null;
     const isBatting = match.status === 'live' && currentLiveInn?.battingTeamId === teamId;
@@ -818,7 +819,7 @@ export function renderFullScorecard(match, state, ui) {
       <div class="hero-team ${alignRight ? 'right' : ''}">
         ${teamAvatar(team, 'lg')}
         <div class="hero-team-info">
-          <span class="hero-team-name ${isBatting ? 'batting' : ''}">${esc(team?.name || 'TBD')}${isBatting ? ' 🏏' : ''}</span>
+          <span class="hero-team-name ${isBatting ? 'batting' : ''}">${esc(team?.name || getMatchSlotLabel(match, side))}${isBatting ? ' 🏏' : ''}</span>
           <div class="hero-score-group">
             ${
               inn
@@ -894,9 +895,9 @@ export function renderFullScorecard(match, state, ui) {
       </div>
 
       <div class="hero-teams">
-        ${sideScore(match.teamAId, false)}
+        ${sideScore(match.teamAId, false, 'A')}
         <div class="hero-vs">VS</div>
-        ${sideScore(match.teamBId, true)}
+        ${sideScore(match.teamBId, true, 'B')}
       </div>
 
       <div class="hero-status-bar">

@@ -12,6 +12,7 @@ import {
   getPlayerName,
   getTeamById,
   recordBall,
+  syncPlayoffMatches,
   uid,
   undoLastBall
 } from './engine.js';
@@ -336,6 +337,8 @@ async function mutateState(fn, successMsg = null) {
   try {
     const next = JSON.parse(JSON.stringify(store.state));
     fn(next);
+    // Keep upcoming playoff fixtures (Q1, Eliminator, Q2, FINAL) synced with Points Table & results
+    syncPlayoffMatches(next);
     await store.saveState(next);
     if (successMsg) toast(successMsg);
   } catch (err) {
@@ -1152,7 +1155,8 @@ function openGenerateFixturesModal() {
         <div class="form-group full">
           <label class="form-label">Select Tournament Format</label>
           <select class="select" name="preset">
-            <option value="13_groups">13 Matches — 2 Groups of 3 (Double Round-Robin + Final) ⭐ Fair: 4 games each</option>
+            <option value="bpl_2027" selected>BPL 2027 Official — 9 League + 4 Playoffs (Q1, Eliminator, Q2, FINAL) ⭐</option>
+            <option value="13_groups">13 Matches — 2 Groups of 3 (Double Round-Robin + Final)</option>
             <option value="13_playoffs">13 Matches — 10 League + Semi-Final 1, Semi-Final 2 & Final</option>
             <option value="15_roundrobin">15 Matches — Full Round-Robin (Everyone plays everyone once)</option>
           </select>
@@ -1198,7 +1202,10 @@ function openStartMatchModal(matchId) {
   if (!match) return;
   const teamA = getTeamById(store.state, match.teamAId);
   const teamB = getTeamById(store.state, match.teamBId);
-  if (!teamA || !teamB) return;
+  if (!teamA || !teamB) {
+    toast('Waiting for league / playoff results to decide both teams.', 'warn');
+    return;
+  }
 
   const buildPlayerOpts = (team) =>
     (team.players || []).length

@@ -151,7 +151,10 @@ export function computeInnings(innings, match, state, targetRuns = null) {
   const bowlingTeam = getTeamById(state, innings.bowlingTeamId);
   const maxOvers = Number(innings.maxOvers || match?.overs || DEFAULT_OVERS);
   const maxLegalBalls = maxOvers * 6;
-  const maxWickets = Number(innings.maxWickets || getMaxWickets(match, battingTeam));
+  const squadCount = battingTeam?.players?.length || 0;
+  const rawMaxWickets = Number(innings.maxWickets || getMaxWickets(match, battingTeam));
+  // Cap wickets by the batting team's actual squad size (e.g. 9-player team vs 10-player team)
+  const maxWickets = squadCount > 0 ? Math.min(rawMaxWickets, squadCount) : rawMaxWickets;
 
   // Manual override mode (for quickly entering offline scorecard totals)
   if (innings.manualMode) {
@@ -1367,25 +1370,106 @@ export function computePlayerProfile(state, playerId) {
   };
 }
 
+export function getMatchSlotLabel(match, side = 'A') {
+  const slot = side === 'B' ? match?.slotB : match?.slotA;
+  if (!slot) return side === 'B' ? 'TBD' : 'TBD';
+  if (slot.label) return slot.label;
+  if (slot.type === 'rank') return `Rank ${slot.rank}`;
+  if (slot.type === 'winner') return `Winner M${slot.matchNumber}`;
+  if (slot.type === 'loser') return `Loser M${slot.matchNumber}`;
+  return 'TBD';
+}
+
+/**
+ * Automatically updates upcoming playoff fixtures (Qualifier 1, Eliminator, Qualifier 2, FINAL)
+ * based on the current League Points Table and completed playoff match results.
+ * Never alters matches that are already live or completed.
+ */
+export function syncPlayoffMatches(state) {
+  if (!state || !Array.isArray(state.matches) || !state.matches.length) return false;
+  const matches = state.matches;
+  const playoffMatches = matches.filter((m) => m.slotA || m.slotB);
+  if (!playoffMatches.length) return false;
+
+  const leagueMatches = matches.filter((m) => (m.stage || 'League').toLowerCase() === 'league');
+  const allLeagueDone = leagueMatches.length > 0 && leagueMatches.every((m) => m.status === 'completed');
+  const standings = allLeagueDone ? computePointsTable(state, { group: 'ALL', includePlayoffs: false }) : [];
+
+  const getMatchByNum = (num) => matches.find((m) => Number(m.matchNumber) === Number(num)) || null;
+
+  const resolveOutcome = (match, wantWinner) => {
+    if (!match || match.status !== 'completed') return null;
+    if (match.resultType === 'tie' || match.resultType === 'noresult') return null;
+    let winnerId = match.winnerTeamId || null;
+    if (!winnerId && match.innings?.[0] && match.innings?.[1]) {
+      const s1 = computeInnings(match.innings[0], match, state, null);
+      const s2 = computeInnings(match.innings[1], match, state, s1 ? s1.totalRuns + 1 : null);
+      if (s1.totalRuns > s2.totalRuns) winnerId = s1.battingTeamId;
+      else if (s2.totalRuns > s1.totalRuns) winnerId = s2.battingTeamId;
+    }
+    if (!winnerId) return null;
+    if (wantWinner) return winnerId;
+    return winnerId === match.teamAId ? match.teamBId : winnerId === match.teamBId ? match.teamAId : null;
+  };
+
+  const resolveSlot = (slot) => {
+    if (!slot) return null;
+    if (slot.type === 'rank') {
+      if (!allLeagueDone) return null;
+      return standings[slot.rank - 1]?.teamId || null;
+    }
+    if (slot.type === 'winner') {
+      return resolveOutcome(getMatchByNum(slot.matchNumber), true);
+    }
+    if (slot.type === 'loser') {
+      return resolveOutcome(getMatchByNum(slot.matchNumber), false);
+    }
+    return null;
+  };
+
+  let changed = false;
+  // Sort by matchNumber so M10/M11 resolve before M12/M13
+  const sortedPlayoffs = [...playoffMatches].sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
+  for (const m of sortedPlayoffs) {
+    if (m.status !== 'upcoming') continue;
+    if (m.slotA) {
+      const nextA = resolveSlot(m.slotA);
+      if ((m.teamAId || null) !== (nextA || null)) {
+        m.teamAId = nextA;
+        changed = true;
+      }
+    }
+    if (m.slotB) {
+      const nextB = resolveSlot(m.slotB);
+      if ((m.teamBId || null) !== (nextB || null)) {
+        m.teamBId = nextB;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 /**
  * Generates balanced fixtures for 6 teams:
- * - '13_groups': 2 Groups of 3, Double Round-Robin (12 League) + 1 Grand Final = 13 matches (every team plays 4 fair games!)
+ * - 'bpl_2027': Official BPL 2027 schedule (9 League + 4 IPL-style Playoffs: Q1, Eliminator, Q2, FINAL)
+ * - '13_groups': 2 Groups of 3, Double Round-Robin (12 League) + 1 Grand Final = 13 matches
  * - '13_playoffs': 10 League matches + Semi-Final 1 + Semi-Final 2 + Grand Final = 13 matches
  * - '15_roundrobin': Full Single Round-Robin (every team plays every other team once = 15 matches)
  */
-export function generateFixtures(teams, preset = '13_groups', overs = DEFAULT_OVERS, maxWickets = 6) {
+export function generateFixtures(teams, preset = 'bpl_2027', overs = DEFAULT_OVERS, maxWickets = 6) {
   const list = [...teams];
   if (list.length < 2) return [];
   const matches = [];
   let num = 1;
-  const makeMatch = (teamAId, teamBId, stage, label, slotIdx) => {
+  const makeMatch = (teamAId, teamBId, stage, label, slotIdx, extra = {}) => {
     const dayOffset = Math.floor(slotIdx / 4);
     const hour = 16 + (slotIdx % 4);
     return {
       id: uid('m'),
       matchNumber: num++,
-      teamAId,
-      teamBId,
+      teamAId: teamAId || null,
+      teamBId: teamBId || null,
       stage,
       label: label || `Match ${num - 1}`,
       venue: 'Main Floodlight Turf',
@@ -1400,9 +1484,71 @@ export function generateFixtures(teams, preset = '13_groups', overs = DEFAULT_OV
       winnerTeamId: null,
       resultType: null,
       resultText: '',
-      manOfTheMatch: ''
+      manOfTheMatch: '',
+      ...extra
     };
   };
+
+  if (preset === 'bpl_2027' && list.length === 6) {
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const findTeam = (patterns, fallbackIdx) => {
+      const hit = list.find((t) => {
+        const n = norm(t.name);
+        return patterns.some((p) => n.includes(p));
+      });
+      return hit || list[fallbackIdx] || list[0];
+    };
+
+    const kkKings = findTeam(['kkk', 'kking', 'kings'], 4);
+    const royal = findTeam(['royal', 'commando', 'rcb'], 0);
+    const kkTitans = findTeam(['titan'], 1);
+    const ckBlaster = findTeam(['blaster', 'ckb'], 5);
+    const starEleven = findTeam(['star', 'eleven', 'elven'], 2);
+    const fineFighters = findTeam(['fine', 'fighter'], 3);
+
+    const leagueSchedule = [
+      [kkKings.id, royal.id],
+      [kkTitans.id, ckBlaster.id],
+      [royal.id, starEleven.id],
+      [ckBlaster.id, fineFighters.id],
+      [starEleven.id, kkKings.id],
+      [fineFighters.id, kkTitans.id],
+      [royal.id, ckBlaster.id],
+      [kkKings.id, kkTitans.id],
+      [starEleven.id, fineFighters.id]
+    ];
+
+    leagueSchedule.forEach(([a, b], idx) => {
+      matches.push(makeMatch(a, b, 'League', 'League', idx));
+    });
+
+    // 4 IPL-style Playoff matches resolved automatically from Points Table & Playoff results
+    matches.push(
+      makeMatch(null, null, 'Qualifier 1', 'Qualifier 1', 9, {
+        slotA: { type: 'rank', rank: 1, label: 'Rank 1' },
+        slotB: { type: 'rank', rank: 2, label: 'Rank 2' }
+      })
+    );
+    matches.push(
+      makeMatch(null, null, 'Eliminator', 'Eliminator', 10, {
+        slotA: { type: 'rank', rank: 3, label: 'Rank 3' },
+        slotB: { type: 'rank', rank: 4, label: 'Rank 4' }
+      })
+    );
+    matches.push(
+      makeMatch(null, null, 'Qualifier 2', 'Qualifier 2', 11, {
+        slotA: { type: 'loser', matchNumber: 10, label: 'Loser M10' },
+        slotB: { type: 'winner', matchNumber: 11, label: 'Winner M11' }
+      })
+    );
+    matches.push(
+      makeMatch(null, null, 'Final', 'FINAL', 12, {
+        slotA: { type: 'winner', matchNumber: 10, label: 'Winner M10' },
+        slotB: { type: 'winner', matchNumber: 12, label: 'Winner M12' }
+      })
+    );
+    return matches;
+  }
 
   if (preset === '13_groups' && list.length === 6) {
     const [A1, A2, A3, B1, B2, B3] = list;

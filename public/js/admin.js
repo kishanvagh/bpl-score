@@ -1,6 +1,7 @@
 // BPL Turf Cricket Tournament - Admin Panel (Teams, Players, Schedule, Live Ball-by-Ball Scorer & Manual Scorecard)
 import {
   formatRate,
+  getMatchSlotLabel,
   getMatchSummary,
   getTeamById,
   getTeamShort
@@ -490,14 +491,17 @@ export function renderAdminTeams(state) {
 export function renderAdminMatches(state) {
   const matches = [...(state.matches || [])].sort((a, b) => (a.matchNumber || 0) - (b.matchNumber || 0));
 
-  const renderActionButtons = (m, fullClass = '') => `
-    ${m.status === 'upcoming' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-start-match="${esc(m.id)}">▶ Start</button>` : ''}
-    ${m.status === 'live' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-score-match="${esc(m.id)}">Score Live</button>` : ''}
-    ${m.status === 'completed' ? `<button type="button" class="btn btn-secondary btn-sm ${fullClass}" data-score-match="${esc(m.id)}" title="Open in Scorer / Undo Last Ball">↩ Undo</button><button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁 View</button>` : ''}
-    <button type="button" class="btn btn-secondary btn-sm" data-open-manual="${esc(m.id)}" title="Manual Scorecard">Card</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-edit-match="${esc(m.id)}" title="Edit Match">✏️</button>
-    <button type="button" class="btn btn-danger btn-sm" data-delete-match="${esc(m.id)}" title="Delete Match">🗑</button>
-  `;
+  const renderActionButtons = (m, fullClass = '') => {
+    const teamsReady = Boolean(m.teamAId && m.teamBId);
+    return `
+      ${m.status === 'upcoming' ? (teamsReady ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-start-match="${esc(m.id)}">▶ Start</button>` : `<button type="button" class="btn btn-ghost btn-sm ${fullClass}" disabled title="Waiting for league / playoff results">⏳ Waiting</button>`) : ''}
+      ${m.status === 'live' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-score-match="${esc(m.id)}">Score Live</button>` : ''}
+      ${m.status === 'completed' ? `<button type="button" class="btn btn-secondary btn-sm ${fullClass}" data-score-match="${esc(m.id)}" title="Open in Scorer / Undo Last Ball">↩ Undo</button><button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁 View</button>` : ''}
+      <button type="button" class="btn btn-secondary btn-sm" data-open-manual="${esc(m.id)}" title="Manual Scorecard">Card</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-edit-match="${esc(m.id)}" title="Edit Match">✏️</button>
+      <button type="button" class="btn btn-danger btn-sm" data-delete-match="${esc(m.id)}" title="Delete Match">🗑</button>
+    `;
+  };
 
   const matchMetaRows = matches.map((m) => {
     const sum = getMatchSummary(m, state);
@@ -559,9 +563,9 @@ export function renderAdminMatches(state) {
                           <td><strong>M${esc(m.matchNumber)}</strong></td>
                           <td>
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                              ${teamAvatar(sum.teamA, 'sm')} <strong>${esc(sum.teamA?.name || 'TBD')}</strong>
+                              ${sum.teamA ? teamAvatar(sum.teamA, 'sm') : ''} <strong>${esc(sum.teamA?.name || getMatchSlotLabel(m, 'A'))}</strong>
                               <span style="color:var(--text-3);font-size:0.78rem;">vs</span>
-                              ${teamAvatar(sum.teamB, 'sm')} <strong>${esc(sum.teamB?.name || 'TBD')}</strong>
+                              ${sum.teamB ? teamAvatar(sum.teamB, 'sm') : ''} <strong>${esc(sum.teamB?.name || getMatchSlotLabel(m, 'B'))}</strong>
                             </div>
                           </td>
                           <td>
@@ -606,15 +610,15 @@ export function renderAdminMatches(state) {
                     <div class="admin-mc-teams">
                       <div class="admin-mc-team-row">
                         <div class="admin-mc-team-left">
-                          ${teamAvatar(sum.teamA, 'sm')}
-                          <span class="admin-mc-team-name">${esc(sum.teamA?.name || 'TBD')}</span>
+                          ${sum.teamA ? teamAvatar(sum.teamA, 'sm') : ''}
+                          <span class="admin-mc-team-name">${esc(sum.teamA?.name || getMatchSlotLabel(m, 'A'))}</span>
                         </div>
                         <span class="admin-mc-score tabular">${scoreFor(m.teamAId) || ''}</span>
                       </div>
                       <div class="admin-mc-team-row">
                         <div class="admin-mc-team-left">
-                          ${teamAvatar(sum.teamB, 'sm')}
-                          <span class="admin-mc-team-name">${esc(sum.teamB?.name || 'TBD')}</span>
+                          ${sum.teamB ? teamAvatar(sum.teamB, 'sm') : ''}
+                          <span class="admin-mc-team-name">${esc(sum.teamB?.name || getMatchSlotLabel(m, 'B'))}</span>
                         </div>
                         <span class="admin-mc-score tabular">${scoreFor(m.teamBId) || ''}</span>
                       </div>
