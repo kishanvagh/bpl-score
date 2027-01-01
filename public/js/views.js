@@ -1053,7 +1053,7 @@ export function renderViewPoints(state, ui) {
       </div>
       <div style="margin-top:12px;font-size:0.78rem;color:var(--text-3);display:flex;flex-wrap:wrap;gap:16px;">
         <span>🟢 Green bar indicates top ${qualifyCount} qualification zone</span>
-        <span>ℹ️ NRR = (Total runs scored ÷ Total overs faced) − (Total runs conceded ÷ Total overs bowled).</span>
+        <span>ℹ️ NRR = (Total runs scored ÷ Total overs faced) − (Total runs conceded ÷ Total overs bowled). If a team is all out, full quota overs count (standard ICC rule).</span>
       </div>
     </div>
   `;

@@ -1080,11 +1080,12 @@ export function computePointsTable(state, options = {}) {
       }
     }
 
-    // NRR accumulation using the core formula:
+    // NRR accumulation (ICC rule: if all out, full quota of overs counts)
     // NRR = (Total runs scored / Total overs faced) - (Total runs conceded / Total overs bowled)
     if (inn1 && inn2) {
-      const inn1OversUsed = Math.max(0, inn1.oversDecimal);
-      const inn2OversUsed = Math.max(0, inn2.oversDecimal);
+      const quotaOvers = Number(match.overs) || inn1.maxOvers || DEFAULT_OVERS;
+      const inn1OversUsed = inn1.isAllOut ? quotaOvers : Math.max(0, inn1.oversDecimal);
+      const inn2OversUsed = inn2.isAllOut ? quotaOvers : Math.max(0, inn2.oversDecimal);
 
       const bat1Row = rows.get(inn1.battingTeamId);
       const bat2Row = rows.get(inn2.battingTeamId);
