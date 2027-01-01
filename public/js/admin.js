@@ -107,7 +107,9 @@ export function renderAdminScorer(state, ui) {
 
   const canStart2nd = activeMatch.status === 'live' && innIdx === 0 && !summary.inn2 && (inn?.isCompleted || inn?.isAllOut || inn?.isOversComplete);
   const scoringBlocked = activeMatch.status !== 'live' || !inn || inn.isCompleted || inn.manualMode;
-  const missingActors = !scoringBlocked && (!inn.strikerId || !inn.nonStrikerId || !inn.bowlerId);
+  const hasLastManOnly = Boolean(inn && !inn.didNotBat?.length && inn.strikerId && !inn.nonStrikerId && !inn.isAllOut);
+  const needBatterOnCrease = Boolean(inn && (!inn.strikerId || (!hasLastManOnly && !inn.nonStrikerId)));
+  const missingActors = !scoringBlocked && (needBatterOnCrease || !inn.bowlerId);
 
   const recent = inn?.recentBalls || [];
 
@@ -163,12 +165,20 @@ export function renderAdminScorer(state, ui) {
     }
 
     ${
+      hasLastManOnly && !inn?.isCompleted
+        ? `<div class="alert-banner alert-info">
+             <span>🏏 <strong>Last Batter Standing!</strong> ${esc(striker?.name || 'Final batter')} can continue batting alone until out or overs complete.</span>
+           </div>`
+        : ''
+    }
+
+    ${
       missingActors && !inn?.isCompleted
         ? `<div class="alert-banner alert-warn">
              <span>⚠️ ${!inn.bowlerId ? 'Over complete! Select the next bowler to continue scoring.' : 'Select batter(s) on crease to continue scoring.'}</span>
              <div style="display:flex;gap:8px;">
                ${!inn.bowlerId ? `<button type="button" class="btn btn-gold btn-sm" data-pick-bowler="${esc(activeMatch.id)}">Pick Next Bowler</button>` : ''}
-               ${(!inn.strikerId || !inn.nonStrikerId) ? `<button type="button" class="btn btn-gold btn-sm" data-pick-batter="${esc(activeMatch.id)}">Pick Next Batter</button>` : ''}
+               ${needBatterOnCrease ? `<button type="button" class="btn btn-gold btn-sm" data-pick-batter="${esc(activeMatch.id)}">Pick Next Batter</button>` : ''}
              </div>
            </div>`
         : ''
@@ -285,7 +295,7 @@ export function renderAdminScorer(state, ui) {
           </div>
 
           <div class="scorer-actions">
-            <button type="button" class="btn btn-secondary btn-sm" data-swap-strike="${esc(activeMatch.id)}" ${scoringBlocked ? 'disabled' : ''}>⇄ Swap Strike</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-swap-strike="${esc(activeMatch.id)}" ${scoringBlocked || !inn?.nonStrikerId ? 'disabled' : ''}>⇄ Swap Strike</button>
             <button type="button" class="btn btn-secondary btn-sm" data-pick-bowler="${esc(activeMatch.id)}" ${scoringBlocked ? 'disabled' : ''}>🎯 Change Bowler</button>
             <button type="button" class="btn btn-secondary btn-sm" data-pick-batter="${esc(activeMatch.id)}" ${scoringBlocked ? 'disabled' : ''}>🏏 Change Batter</button>
             ${innIdx === 0 && !summary.inn2 ? `<button type="button" class="btn btn-gold btn-sm" data-start-second="${esc(activeMatch.id)}">${canStart2nd ? '▶ Start 2nd Innings' : 'End 1st Innings →'}</button>` : ''}

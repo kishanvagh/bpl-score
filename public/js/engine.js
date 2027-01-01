@@ -136,7 +136,8 @@ export function getMaxWickets(match, battingTeam) {
   const configured = Number(match?.maxWickets);
   if (configured >= 1 && configured <= 10) return configured;
   const squadCount = battingTeam?.players?.length || 0;
-  if (squadCount >= 2) return Math.min(10, Math.max(1, squadCount - 1));
+  // Last remaining single player can also bat (turf cricket last-man rule)
+  if (squadCount >= 1) return Math.min(10, Math.max(1, squadCount));
   return 10;
 }
 
@@ -533,7 +534,14 @@ export function computeInnings(innings, match, state, targetRuns = null) {
   const isTargetReached = targetRuns !== null && totalRuns >= targetRuns;
 
   const activeOnCrease = batters.filter((b) => b.onCrease);
-  const needsNewBatter = !isAllOut && !isOversComplete && !isTargetReached && !innings.isCompleted && activeOnCrease.length < 2 && didNotBat.length > 0;
+  // Last remaining single player can bat alone once no batters remain in didNotBat
+  const needsNewBatter =
+    !isAllOut &&
+    !isOversComplete &&
+    !isTargetReached &&
+    !innings.isCompleted &&
+    didNotBat.length > 0 &&
+    activeOnCrease.length < 2;
   const overJustEnded = currentOver.legalCount === 0 && currentOver.balls.length === 0 && overSummaries.length > 0;
   const needsNewBowler = !isAllOut && !isOversComplete && !isTargetReached && !innings.isCompleted && overJustEnded && !innings.bowlerId;
 
@@ -754,6 +762,12 @@ export function recordBall(match, state, payload) {
     inn.bowlerId = null; // Prompt admin to pick next bowler
   }
 
+  // Last-man-standing rule: if only 1 batter remains on the crease, keep them on strike
+  if (!nextStriker && nextNonStriker) {
+    nextStriker = nextNonStriker;
+    nextNonStriker = null;
+  }
+
   inn.strikerId = nextStriker;
   inn.nonStrikerId = nextNonStriker;
 
@@ -902,11 +916,11 @@ export function computePointsTable(state, options = {}) {
       }
     }
 
-    // NRR accumulation (ICC rule: if all out, full quota of overs counts)
+    // NRR accumulation using the core formula:
+    // NRR = (Total runs scored / Total overs faced) - (Total runs conceded / Total overs bowled)
     if (inn1 && inn2) {
-      const quotaOvers = Number(match.overs) || inn1.maxOvers || DEFAULT_OVERS;
-      const inn1OversUsed = inn1.isAllOut ? quotaOvers : Math.max(0, inn1.oversDecimal);
-      const inn2OversUsed = inn2.isAllOut ? quotaOvers : Math.max(0, inn2.oversDecimal);
+      const inn1OversUsed = Math.max(0, inn1.oversDecimal);
+      const inn2OversUsed = Math.max(0, inn2.oversDecimal);
 
       const bat1Row = rows.get(inn1.battingTeamId);
       const bat2Row = rows.get(inn2.battingTeamId);

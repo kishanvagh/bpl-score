@@ -906,7 +906,7 @@ export function renderViewLive(state) {
     ${
       state.settings?.showDemoBanner
         ? `<div class="alert-banner alert-info">
-             <span>👋 <strong>Welcome to ${esc(state.tournament?.name || 'BPL')}!</strong> Sample data is pre-loaded. Open <strong>Admin</strong> (default PIN: <code>bpl2026</code>) to manage teams, players, or start matches.</span>
+             <span>👋 <strong>Welcome to ${esc(state.tournament?.name || 'BPL')}!</strong> Live scores, standings, stats &amp; squads update automatically.</span>
            </div>`
         : ''
     }
@@ -1028,7 +1028,7 @@ export function renderViewPoints(state, ui) {
       </div>
       <div style="margin-top:12px;font-size:0.78rem;color:var(--text-3);display:flex;flex-wrap:wrap;gap:16px;">
         <span>🟢 Green bar indicates top ${qualifyCount} qualification zone</span>
-        <span>ℹ️ NRR counts full quota overs whenever a team is bowled out (standard ICC rule).</span>
+        <span>ℹ️ NRR = (Total runs scored ÷ Total overs faced) − (Total runs conceded ÷ Total overs bowled).</span>
       </div>
     </div>
   `;
@@ -1063,7 +1063,7 @@ export function renderViewMatches(state, ui) {
     ${
       filtered.length
         ? `<div class="grid-2">${filtered.map((m) => renderMatchCard(m, state)).join('')}</div>`
-        : `<div class="empty-state"><h3>No ${esc(filter)} matches</h3><p>Check another filter or create fixtures from the Admin Panel.</p></div>`
+        : `<div class="empty-state"><h3>No ${esc(filter)} matches</h3><p>Check another filter to browse tournament fixtures.</p></div>`
     }
   `;
 }

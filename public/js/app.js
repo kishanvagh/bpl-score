@@ -139,33 +139,57 @@ function closeModal() {
   }
 }
 
+function isAdminPath() {
+  const p = (location.pathname || '/').replace(/\/+$/, '') || '/';
+  return p === '/admin' || p.startsWith('/admin/');
+}
+
 function parseHash() {
-  const raw = (location.hash || '#view/live').replace(/^#/, '');
+  const raw = (location.hash || '').replace(/^#/, '');
   const parts = raw.split('/').filter(Boolean);
-  if (parts[0] === 'admin') {
+
+  if (isAdminPath()) {
     ui.panel = 'admin';
-    ui.section = ['scorer', 'teams', 'matches', 'settings'].includes(parts[1]) ? parts[1] : 'scorer';
-  } else {
-    ui.panel = 'view';
-    if (parts[1] === 'scorecard' && parts[2]) {
-      ui.section = 'scorecard';
-      ui.selectedMatchId = parts[2];
-      ui.matchTab = ['live', 'scorecard', 'squads', 'overs'].includes(parts[3]) ? parts[3] : null;
+    if (parts[0] === 'admin') {
+      ui.section = ['scorer', 'teams', 'matches', 'settings'].includes(parts[1]) ? parts[1] : 'scorer';
+    } else if (['scorer', 'teams', 'matches', 'settings'].includes(parts[0])) {
+      ui.section = parts[0];
     } else {
-      ui.section = ['live', 'points', 'matches', 'stats'].includes(parts[1]) ? parts[1] : 'live';
-      if (ui.section === 'live') {
-        ui.selectedMatchId = null;
-        ui.matchTab = null;
-        ui.scorecardInnings = null;
-      }
+      ui.section = 'scorer';
+    }
+    return;
+  }
+
+  // Root URL (/) is always View-only — never enter Admin panel from /
+  ui.panel = 'view';
+  if (parts[0] === 'view' && parts[1] === 'scorecard' && parts[2]) {
+    ui.section = 'scorecard';
+    ui.selectedMatchId = parts[2];
+    ui.matchTab = ['live', 'scorecard', 'squads', 'overs'].includes(parts[3]) ? parts[3] : null;
+  } else {
+    const viewSec = parts[0] === 'view' ? parts[1] : parts[0];
+    ui.section = ['live', 'points', 'matches', 'stats'].includes(viewSec) ? viewSec : 'live';
+    if (ui.section === 'live') {
+      ui.selectedMatchId = null;
+      ui.matchTab = null;
+      ui.scorecardInnings = null;
     }
   }
 }
 
 function navigate(route) {
   const clean = route.replace(/^#/, '');
-  if (location.hash !== `#${clean}`) {
-    location.hash = `#${clean}`;
+  const wantsAdmin = clean.startsWith('admin');
+  const targetPath = wantsAdmin ? '/admin' : '/';
+  const targetHash = `#${clean}`;
+  const currentPath = (location.pathname || '/').replace(/\/+$/, '') || '/';
+
+  if (currentPath !== targetPath) {
+    history.pushState(null, '', `${targetPath}${targetHash}`);
+    parseHash();
+    render();
+  } else if (location.hash !== targetHash) {
+    location.hash = targetHash;
   } else {
     parseHash();
     render();
@@ -197,12 +221,14 @@ function updateChrome() {
     syncPill.title = 'Running locally in browser storage';
   }
 
+  const panelSwitcher = document.getElementById('panelSwitcher');
+  if (panelSwitcher) {
+    panelSwitcher.classList.toggle('hidden', ui.panel !== 'admin');
+  }
   const viewBtn = document.getElementById('switchViewBtn');
-  const adminBtn = document.getElementById('switchAdminBtn');
-  viewBtn.classList.toggle('active', ui.panel === 'view');
-  adminBtn.classList.toggle('active', ui.panel === 'admin');
-  adminBtn.classList.toggle('admin-active', ui.panel === 'admin');
-  document.getElementById('adminLockIcon').textContent = store.isAdmin ? '🔓' : '🔒';
+  if (viewBtn) {
+    viewBtn.classList.toggle('active', ui.panel === 'admin');
+  }
 
   const liveCount = (st.matches || []).filter((m) => m.status === 'live').length;
   const viewTabs = [
@@ -669,7 +695,7 @@ function bindAdminEvents(root) {
       mutateState((next) => {
         const m = next.matches.find((x) => x.id === id);
         const inn = m?.innings?.[m.currentInnings];
-        if (!inn) return;
+        if (!inn || !inn.nonStrikerId) return;
         [inn.strikerId, inn.nonStrikerId] = [inn.nonStrikerId, inn.strikerId];
       }, 'Strike swapped');
     });
@@ -738,7 +764,7 @@ async function applyBall(matchId, payload) {
     const stats = computeInnings(inn, updated, next, target);
     if (updated.status === 'live' && !inn.isCompleted) {
       if (stats.needsNewBowler) postPrompt = 'bowler';
-      else if (!inn.strikerId || !inn.nonStrikerId) postPrompt = 'batter';
+      else if (stats.needsNewBatter || !inn.strikerId) postPrompt = 'batter';
     } else if (updated.status === 'completed') {
       postPrompt = 'finished';
     }
@@ -1418,7 +1444,7 @@ function openWicketModal(matchId) {
           <label class="form-label">Who is Out?</label>
           <select class="select" name="outPlayerId">
             <option value="${esc(inn.strikerId)}">${esc(strikerName)} (Striker *)</option>
-            <option value="${esc(inn.nonStrikerId)}">${esc(nonStrikerName)} (Non-Striker)</option>
+            ${inn.nonStrikerId ? `<option value="${esc(inn.nonStrikerId)}">${esc(nonStrikerName)} (Non-Striker)</option>` : ''}
           </select>
         </div>
         <div class="form-group">
@@ -1438,6 +1464,8 @@ function openWicketModal(matchId) {
             ${
               availableNext.length
                 ? availableNext.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.role || 'Player')})</option>`).join('')
+                : stats.wickets + 1 < stats.maxWickets && inn.nonStrikerId
+                ? `<option value="">No remaining batters (Last batter continues)</option>`
                 : `<option value="">No remaining batters (All Out)</option>`
             }
           </select>
@@ -1525,8 +1553,9 @@ function openPickBatterModal(matchId) {
           </select>
         </div>
         <div class="form-group full">
-          <label class="form-label">Non-Striker</label>
-          <select class="select" name="nonStrikerId" required>
+          <label class="form-label">Non-Striker ${avail.length <= 1 ? '(optional — last batter standing)' : ''}</label>
+          <select class="select" name="nonStrikerId" ${avail.length > 1 ? 'required' : ''}>
+            ${avail.length <= 1 ? `<option value="">— None (Last batter standing) —</option>` : ''}
             ${avail.map((p) => `<option value="${esc(p.id)}" ${p.id === inn.nonStrikerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
           </select>
         </div>
@@ -1541,7 +1570,8 @@ function openPickBatterModal(matchId) {
       dialog.querySelector('#creaseForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
-        if (f.strikerId.value === f.nonStrikerId.value) {
+        const nextNonStriker = f.nonStrikerId.value || null;
+        if (nextNonStriker && f.strikerId.value === nextNonStriker) {
           toast('Striker and Non-Striker must be different!', 'error');
           return;
         }
@@ -1550,7 +1580,7 @@ function openPickBatterModal(matchId) {
           const ci = m?.innings?.[m.currentInnings];
           if (!ci) return;
           ci.strikerId = f.strikerId.value;
-          ci.nonStrikerId = f.nonStrikerId.value;
+          ci.nonStrikerId = nextNonStriker;
         }, 'Batters updated');
         closeModal();
       });
@@ -1799,7 +1829,6 @@ function openManualScorecardModal(matchId) {
 
 /* ================= BOOTSTRAP ================= */
 document.getElementById('switchViewBtn').addEventListener('click', () => navigate('view/live'));
-document.getElementById('switchAdminBtn').addEventListener('click', () => navigate('admin/scorer'));
 document.getElementById('brandHomeLink').addEventListener('click', (e) => {
   e.preventDefault();
   ui.selectedMatchId = null;
@@ -1811,6 +1840,11 @@ document.getElementById('modalBackdrop').addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeModal();
+});
+
+window.addEventListener('popstate', () => {
+  parseHash();
+  render();
 });
 
 window.addEventListener('hashchange', () => {
