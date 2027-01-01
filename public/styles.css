@@ -2038,6 +2038,50 @@ table.data-table tr.qualify-cut td {
   flex: 1 1 110px;
 }
 
+/* Player of the Match Highlight Card */
+.potm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, #fffbeb, #fef3c7);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+.potm-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+.potm-tag {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #92400e;
+}
+.potm-name {
+  font-family: var(--font-display);
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: var(--text-0);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.potm-sub {
+  font-size: 0.78rem;
+  color: #78350f;
+  font-weight: 600;
+  margin-top: 1px;
+}
+
 /* ================= PLAYER PROFILE (CRICBUZZ STYLE) ================= */
 .player-clickable {
   cursor: pointer;

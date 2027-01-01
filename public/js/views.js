@@ -1,5 +1,6 @@
 // BPL Turf Cricket Tournament - Public View Panel (Players & Spectators)
 import {
+  computePlayerOfTheMatch,
   computePointsTable,
   computeTournamentStats,
   formatNRR,
@@ -495,13 +496,34 @@ function renderMatchLiveTab(match, summary, ui) {
   }
 
   if (match.status === 'completed') {
+    const autoPotm = computePlayerOfTheMatch(match, inn1, inn2, null);
+    const potmName = match.manOfTheMatch || autoPotm?.name || '';
+    const potmId = match.manOfTheMatch ? (match.manOfTheMatchId || (autoPotm?.name === match.manOfTheMatch ? autoPotm.playerId : null)) : autoPotm?.playerId || null;
+    const potmPhoto = autoPotm && autoPotm.name === potmName ? autoPotm.photo : '';
+    const potmTeam = autoPotm && autoPotm.name === potmName ? autoPotm.teamName : '';
+    const potmSummary = match.manOfTheMatchSummary || (autoPotm && autoPotm.name === potmName ? autoPotm.summary : '');
+
     const allBat = [...(inn1?.batters || []), ...(inn2?.batters || [])].sort((a, b) => b.runs - a.runs || a.balls - b.balls).slice(0, 3);
     const allBowl = [...(inn1?.bowlers || []), ...(inn2?.bowlers || [])].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs).slice(0, 3);
     return `
+      ${
+        potmName
+          ? `<div class="potm-card ${potmId ? 'player-clickable' : ''}" ${potmId ? `data-open-player="${esc(potmId)}" role="button" tabindex="0"` : ''}>
+               <div class="potm-left">
+                 ${playerAvatar(potmPhoto, potmName, 'lg')}
+                 <div style="min-width:0;">
+                   <span class="potm-tag">🏅 Player of the Match</span>
+                   <div class="potm-name">${esc(potmName)}</div>
+                   <div class="potm-sub">${potmTeam ? `${esc(potmTeam)}${potmSummary ? ' · ' : ''}` : ''}${esc(potmSummary)}</div>
+                 </div>
+               </div>
+             </div>`
+          : ''
+      }
       <div class="card" style="margin-bottom:14px;">
         <div class="card-header">
           <h3 class="card-title">🏆 Match Summary</h3>
-          ${match.manOfTheMatch ? `<span class="badge badge-final">POTM: ${esc(match.manOfTheMatch)}</span>` : ''}
+          ${potmName ? `<span class="badge badge-final">POTM: ${esc(potmName)}</span>` : ''}
         </div>
         <p style="margin:0 0 12px;font-weight:700;color:var(--cb-green-dark);">${esc(summary.statusLine)}</p>
         <div class="grid-2">
@@ -865,7 +887,10 @@ export function renderFullScorecard(match, state, ui) {
           <span>· ${esc(match.venue || 'Main Turf')}</span>
           ${match.dateTime ? `<span>· ${esc(match.dateTime)}</span>` : ''}
         </div>
-        ${match.manOfTheMatch ? `<span class="badge badge-final">🏅 POTM: ${esc(match.manOfTheMatch)}</span>` : ''}
+        ${(() => {
+          const heroPotm = match.manOfTheMatch || (match.status === 'completed' ? computePlayerOfTheMatch(match, inn1, inn2, state)?.name : '');
+          return heroPotm ? `<span class="badge badge-final">🏅 POTM: ${esc(heroPotm)}</span>` : '';
+        })()}
       </div>
 
       <div class="hero-teams">

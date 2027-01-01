@@ -643,6 +643,142 @@ export function getMatchSummary(match, state) {
   };
 }
 
+export function computePlayerOfTheMatch(match, inn1, inn2, state) {
+  const inningsList = [inn1, inn2].filter(Boolean);
+  if (!inningsList.length) return null;
+
+  // Compute match average economy for fair bowling economy bonus
+  let totalMatchRuns = 0;
+  let totalMatchBalls = 0;
+  for (const inn of inningsList) {
+    totalMatchRuns += Number(inn.totalRuns) || 0;
+    totalMatchBalls += Number(inn.legalBalls) || 0;
+  }
+  const matchAvgEcon = totalMatchBalls > 0 ? (totalMatchRuns * 6) / totalMatchBalls : 8;
+
+  const map = new Map();
+  const ensureEntry = (playerId, name, team, photo = '') => {
+    const key = playerId || `${team?.id || 't'}:${name}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        playerId: playerId || null,
+        name: name || 'Player',
+        teamId: team?.id || null,
+        teamName: team?.name || '',
+        photo: photo || '',
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        isOut: false,
+        didBat: false,
+        wickets: 0,
+        bowlRuns: 0,
+        legalBalls: 0,
+        maidens: 0,
+        dots: 0,
+        didBowl: false,
+        points: 0
+      });
+    }
+    const entry = map.get(key);
+    if (!entry.photo && photo) entry.photo = photo;
+    return entry;
+  };
+
+  for (const inn of inningsList) {
+    for (const b of inn.batters || []) {
+      const didBat = b.balls > 0 || b.runs > 0 || b.isOut;
+      if (!didBat) continue;
+      const e = ensureEntry(b.playerId, b.name, inn.battingTeam, b.photo);
+      e.didBat = true;
+      e.runs += Number(b.runs) || 0;
+      e.balls += Number(b.balls) || 0;
+      e.fours += Number(b.fours) || 0;
+      e.sixes += Number(b.sixes) || 0;
+      if (b.isOut) e.isOut = true;
+    }
+    for (const bw of inn.bowlers || []) {
+      const didBowl = bw.legalBalls > 0 || bw.wickets > 0 || bw.runs > 0;
+      if (!didBowl) continue;
+      const e = ensureEntry(bw.playerId, bw.name, inn.bowlingTeam, bw.photo);
+      e.didBowl = true;
+      e.wickets += Number(bw.wickets) || 0;
+      e.bowlRuns += Number(bw.runs) || 0;
+      e.legalBalls += Number(bw.legalBalls) || 0;
+      e.maidens += Number(bw.maidens) || 0;
+      e.dots += Number(bw.dots) || 0;
+    }
+  }
+
+  let best = null;
+  for (const e of map.values()) {
+    let pts = 0;
+
+    // Batting impact points
+    if (e.didBat) {
+      pts += e.runs * 1.0;
+      pts += e.fours * 1.5;
+      pts += e.sixes * 2.5;
+      if (e.runs >= 30) pts += 10;
+      if (e.runs >= 50) pts += 15;
+      if (e.balls >= 6) {
+        const sr = (e.runs * 100) / e.balls;
+        pts += Math.max(-5, Math.min(15, (sr - 100) * 0.08));
+      }
+    }
+
+    // Bowling impact points
+    if (e.didBowl) {
+      pts += e.wickets * 25;
+      if (e.wickets >= 2) pts += 10;
+      if (e.wickets >= 3) pts += 15;
+      pts += e.maidens * 8;
+      pts += e.dots * 1.5;
+      if (e.legalBalls >= 6) {
+        const econ = (e.bowlRuns * 6) / e.legalBalls;
+        pts += Math.max(-8, Math.min(12, (matchAvgEcon - econ) * 2));
+      }
+    }
+
+    // Modest winning-team bonus (classic POTM tie-breaker)
+    if (match?.winnerTeamId && e.teamId === match.winnerTeamId) {
+      pts *= 1.1;
+    }
+
+    e.points = Math.round(pts * 10) / 10;
+    if (e.points <= 0) continue;
+
+    if (
+      !best ||
+      e.points > best.points ||
+      (e.points === best.points && e.runs + e.wickets * 20 > best.runs + best.wickets * 20)
+    ) {
+      best = e;
+    }
+  }
+
+  if (!best) return null;
+
+  const parts = [];
+  if (best.didBat && (best.runs > 0 || best.balls > 0)) {
+    parts.push(`${best.runs}${best.isOut ? '' : '*'} (${best.balls})`);
+  }
+  if (best.didBowl && (best.wickets > 0 || best.legalBalls > 0)) {
+    parts.push(`${best.wickets}/${best.bowlRuns} (${formatOvers(best.legalBalls)})`);
+  }
+
+  return {
+    playerId: best.playerId,
+    name: best.name,
+    teamId: best.teamId,
+    teamName: best.teamName,
+    photo: best.photo,
+    points: best.points,
+    summary: parts.join(' & ')
+  };
+}
+
 export function computeResultText(match, inn1, inn2, state) {
   if (match.resultType === 'noresult') return 'Match abandoned / No Result';
   if (match.resultType === 'tie') return 'Match Tied';
@@ -790,6 +926,12 @@ export function recordBall(match, state, payload) {
         updated.resultType = 'tie';
       }
       updated.resultText = computeResultText(updated, inn1Stats, postStats, state);
+      const potm = computePlayerOfTheMatch(updated, inn1Stats, postStats, state);
+      if (potm) {
+        updated.manOfTheMatch = potm.name;
+        updated.manOfTheMatchId = potm.playerId;
+        updated.manOfTheMatchSummary = potm.summary;
+      }
     }
   }
 
@@ -798,20 +940,42 @@ export function recordBall(match, state, payload) {
 
 export function undoLastBall(match) {
   const updated = JSON.parse(JSON.stringify(match));
-  const innIdx = updated.currentInnings === 1 ? 1 : 0;
-  const inn = updated.innings[innIdx];
+  let innIdx = updated.currentInnings === 1 ? 1 : 0;
+  let inn = updated.innings[innIdx];
+
+  // If 2nd innings has no balls yet, step back into 1st innings cleanly
+  if (innIdx === 1 && (!inn || !inn.balls || inn.balls.length === 0) && updated.innings[0]) {
+    updated.innings.pop();
+    updated.currentInnings = 0;
+    innIdx = 0;
+    inn = updated.innings[0];
+    inn.isCompleted = false;
+    updated.status = 'live';
+    updated.winnerTeamId = null;
+    updated.resultType = null;
+    updated.resultText = '';
+    updated.manOfTheMatch = '';
+    updated.manOfTheMatchId = null;
+    updated.manOfTheMatchSummary = '';
+    updated.completedAt = null;
+    return updated;
+  }
+
   if (!inn || !inn.balls || inn.balls.length === 0) return updated;
 
   const popped = inn.balls.pop();
-  inn.strikerId = popped.prevStrikerId || popped.strikerId || inn.strikerId;
-  inn.nonStrikerId = popped.prevNonStrikerId || popped.nonStrikerId || inn.nonStrikerId;
-  inn.bowlerId = popped.prevBowlerId || popped.bowlerId || inn.bowlerId;
+  inn.strikerId = 'prevStrikerId' in popped ? popped.prevStrikerId : (popped.strikerId ?? inn.strikerId);
+  inn.nonStrikerId = 'prevNonStrikerId' in popped ? popped.prevNonStrikerId : (popped.nonStrikerId ?? inn.nonStrikerId);
+  inn.bowlerId = 'prevBowlerId' in popped ? popped.prevBowlerId : (popped.bowlerId ?? inn.bowlerId);
   inn.isCompleted = false;
   if (updated.status === 'completed') {
     updated.status = 'live';
     updated.winnerTeamId = null;
     updated.resultType = null;
     updated.resultText = '';
+    updated.manOfTheMatch = '';
+    updated.manOfTheMatchId = null;
+    updated.manOfTheMatchSummary = '';
     updated.completedAt = null;
   }
   return updated;

@@ -1,6 +1,7 @@
 // BPL Turf Cricket Tournament - App Controller, Router & Interactive Modals
 import {
   computeInnings,
+  computePlayerOfTheMatch,
   computePlayerProfile,
   computeResultText,
   createNewInnings,
@@ -752,6 +753,8 @@ function bindAdminEvents(root) {
 }
 
 async function applyBall(matchId, payload) {
+  // Keep scorer pinned to this match so even after the final ball completes it, Undo stays visible!
+  ui.scorerMatchId = matchId;
   let postPrompt = null;
   await mutateState((next) => {
     const idx = next.matches.findIndex((m) => m.id === matchId);
@@ -1447,12 +1450,16 @@ function openWicketModal(matchId) {
             ${inn.nonStrikerId ? `<option value="${esc(inn.nonStrikerId)}">${esc(nonStrikerName)} (Non-Striker)</option>` : ''}
           </select>
         </div>
-        <div class="form-group">
-          <label class="form-label">Fielder / Keeper (optional)</label>
-          <input class="input" name="fielderName" list="fielderList" placeholder="Select or type name" />
-          <datalist id="fielderList">
-            ${(bowlingTeam?.players || []).map((p) => `<option value="${esc(p.name)}"></option>`).join('')}
-          </datalist>
+        <div class="form-group" id="wkFielderGroup">
+          <label class="form-label" id="wkFielderLabel">${stats.freeHitNext ? `Run Out By (${esc(bowlingTeam?.name || 'Fielding Team')})` : `Caught By (${esc(bowlingTeam?.name || 'Fielding Team')})`}</label>
+          <select class="select" name="fielderName" id="wkFielderSelect">
+            <option value="">— Select Player (optional) —</option>
+            ${(bowlingTeam?.players || [])
+              .map(
+                (p) => `<option value="${esc(p.name)}">${esc(p.name)}${p.role ? ` (${esc(p.role)})` : ''}</option>`
+              )
+              .join('')}
+          </select>
         </div>
         <div class="form-group">
           <label class="form-label">Runs Completed on Ball</label>
@@ -1477,6 +1484,33 @@ function openWicketModal(matchId) {
       </form>
     `,
     (dialog) => {
+      const wkTypeSelect = dialog.querySelector('#wkTypeSelect');
+      const fielderGroup = dialog.querySelector('#wkFielderGroup');
+      const fielderLabel = dialog.querySelector('#wkFielderLabel');
+      const fielderSelect = dialog.querySelector('#wkFielderSelect');
+      const fieldingTeamName = bowlingTeam?.name || 'Fielding Team';
+
+      const syncFielderUI = () => {
+        if (!wkTypeSelect || !fielderGroup || !fielderLabel || !fielderSelect) return;
+        const type = wkTypeSelect.value;
+        if (type === 'caught') {
+          fielderGroup.classList.remove('hidden');
+          fielderLabel.textContent = `Caught By (${fieldingTeamName})`;
+        } else if (type === 'runout') {
+          fielderGroup.classList.remove('hidden');
+          fielderLabel.textContent = `Run Out By (${fieldingTeamName})`;
+        } else if (type === 'stumped') {
+          fielderGroup.classList.remove('hidden');
+          fielderLabel.textContent = `Stumped By (${fieldingTeamName})`;
+        } else {
+          fielderGroup.classList.add('hidden');
+          fielderSelect.value = '';
+        }
+      };
+
+      wkTypeSelect?.addEventListener('change', syncFielderUI);
+      syncFielderUI();
+
       dialog.querySelector('#cancelModalBtn').addEventListener('click', closeModal);
       dialog.querySelector('#wicketForm').addEventListener('submit', (e) => {
         e.preventDefault();
@@ -1594,6 +1628,10 @@ function openFinishMatchModal(matchId) {
   const teamA = getTeamById(store.state, match.teamAId);
   const teamB = getTeamById(store.state, match.teamBId);
   const allPlayers = [...(teamA?.players || []), ...(teamB?.players || [])];
+  const s1Pre = match.innings?.[0] ? computeInnings(match.innings[0], match, store.state, null) : null;
+  const s2Pre = match.innings?.[1] ? computeInnings(match.innings[1], match, store.state, s1Pre ? s1Pre.totalRuns + 1 : null) : null;
+  const autoPotmPre = computePlayerOfTheMatch(match, s1Pre, s2Pre, store.state);
+  const defaultPotm = match.manOfTheMatch || autoPotmPre?.name || '';
 
   openModal(
     `Finalize Match #${match.matchNumber}`,
@@ -1616,8 +1654,8 @@ function openFinishMatchModal(matchId) {
           </select>
         </div>
         <div class="form-group full">
-          <label class="form-label">Player of the Match</label>
-          <input class="input" name="manOfTheMatch" list="potmList" value="${esc(match.manOfTheMatch || '')}" placeholder="Pick or type name" />
+          <label class="form-label">Player of the Match${autoPotmPre ? ` (Auto-picked: ${esc(autoPotmPre.name)}${autoPotmPre.summary ? ` · ${esc(autoPotmPre.summary)}` : ''})` : ''}</label>
+          <input class="input" name="manOfTheMatch" list="potmList" value="${esc(defaultPotm)}" placeholder="Auto-selected from performance" />
           <datalist id="potmList">
             ${allPlayers.map((p) => `<option value="${esc(p.name)}"></option>`).join('')}
           </datalist>
@@ -1643,7 +1681,6 @@ function openFinishMatchModal(matchId) {
           m.status = 'completed';
           m.completedAt = new Date().toISOString();
           m.resultType = f.resultType.value;
-          m.manOfTheMatch = f.manOfTheMatch.value.trim();
           (m.innings || []).forEach((inn) => (inn.isCompleted = true));
 
           const s1 = m.innings?.[0] ? computeInnings(m.innings[0], m, next, null) : null;
@@ -1657,6 +1694,16 @@ function openFinishMatchModal(matchId) {
             }
           } else {
             m.winnerTeamId = null;
+          }
+          const autoPotm = computePlayerOfTheMatch(m, s1, s2, next);
+          const chosenPotm = f.manOfTheMatch.value.trim() || autoPotm?.name || '';
+          m.manOfTheMatch = chosenPotm;
+          if (autoPotm && autoPotm.name === chosenPotm) {
+            m.manOfTheMatchId = autoPotm.playerId;
+            m.manOfTheMatchSummary = autoPotm.summary;
+          } else {
+            m.manOfTheMatchId = null;
+            m.manOfTheMatchSummary = '';
           }
           m.resultText = f.resultText.value.trim() || computeResultText(m, s1, s2, next);
         }, 'Match completed & Points Table updated!');

@@ -50,6 +50,10 @@ export function renderAdminScorer(state, ui) {
     activeMatch = liveMatches[0] || null;
   }
 
+  const recentCompleted = matches
+    .filter((m) => m.status === 'completed' && m.innings?.some((i) => !i?.manualMode && (i?.balls?.length || 0) > 0))
+    .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+
   if (!activeMatch) {
     return `
       <div class="section-header">
@@ -59,6 +63,35 @@ export function renderAdminScorer(state, ui) {
         </div>
         <button type="button" class="btn btn-primary" data-admin-action="new-match">+ Create Match</button>
       </div>
+
+      ${
+        recentCompleted.length
+          ? `<div class="card" style="margin-bottom:14px;">
+               <div class="card-header"><h3 class="card-title">↩ Recently Completed (Undo / Edit)</h3></div>
+               <div style="display:flex;flex-direction:column;gap:8px;">
+                 ${recentCompleted
+                   .slice(0, 3)
+                   .map((m) => {
+                     const a = getTeamById(state, m.teamAId);
+                     const b = getTeamById(state, m.teamBId);
+                     return `
+                       <div class="player-chip" style="padding:10px 12px;">
+                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+                           <span class="badge badge-completed">M${esc(m.matchNumber)} Done</span>
+                           <strong>${esc(a?.name)}</strong>
+                           <span style="color:var(--text-3);">vs</span>
+                           <strong>${esc(b?.name)}</strong>
+                           ${m.resultText ? `<span style="font-size:0.76rem;color:var(--cb-green-dark);">· ${esc(m.resultText)}</span>` : ''}
+                         </div>
+                         <button type="button" class="btn btn-secondary btn-sm" data-score-match="${esc(m.id)}">↩ Open / Undo</button>
+                       </div>
+                     `;
+                   })
+                   .join('')}
+               </div>
+             </div>`
+          : ''
+      }
 
       ${
         upcomingMatches.length
@@ -112,6 +145,10 @@ export function renderAdminScorer(state, ui) {
   const missingActors = !scoringBlocked && (needBatterOnCrease || !inn.bowlerId);
 
   const recent = inn?.recentBalls || [];
+  const canUndoBall =
+    !inn?.manualMode &&
+    (((activeMatch.innings?.[innIdx]?.balls?.length || 0) > 0) ||
+      (innIdx === 1 && !activeMatch.innings?.[0]?.manualMode && (activeMatch.innings?.[0]?.balls?.length || 0) > 0));
 
   return `
     <div class="section-header" style="margin-bottom:12px;">
@@ -156,10 +193,10 @@ export function renderAdminScorer(state, ui) {
       activeMatch.status === 'completed'
         ? `<div class="alert-banner alert-emerald">
              <span>🏆 <strong>Match Completed!</strong> ${esc(summary.statusLine)}</span>
-             <div style="display:flex;gap:8px;">
-               <button type="button" class="btn btn-gold btn-sm" data-finish-match="${esc(activeMatch.id)}">Edit Result / POTM</button>
-               <button type="button" class="btn btn-secondary btn-sm" data-undo-ball="${esc(activeMatch.id)}">↩ Undo Last Ball</button>
-             </div>
+               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                 <button type="button" class="btn btn-gold btn-sm" data-finish-match="${esc(activeMatch.id)}">Edit Result / POTM</button>
+                 <button type="button" class="btn btn-secondary btn-sm" data-undo-ball="${esc(activeMatch.id)}" ${canUndoBall ? '' : 'disabled'}>↩ Undo Last Ball</button>
+               </div>
            </div>`
         : ''
     }
@@ -291,7 +328,7 @@ export function renderAdminScorer(state, ui) {
             <button type="button" class="key-btn k-extra" data-ball-extra="bye" ${scoringBlocked || missingActors ? 'disabled' : ''}>B<small>Bye</small></button>
             <button type="button" class="key-btn k-extra" data-ball-extra="legbye" ${scoringBlocked || missingActors ? 'disabled' : ''}>LB<small>Leg Bye</small></button>
             <button type="button" class="key-btn k-wicket" data-ball-wicket="${esc(activeMatch.id)}" ${scoringBlocked || missingActors ? 'disabled' : ''}>W<small>Wicket</small></button>
-            <button type="button" class="key-btn k-undo" data-undo-ball="${esc(activeMatch.id)}" ${!inn?.manualMode && (activeMatch.innings?.[innIdx]?.balls?.length || 0) > 0 ? '' : 'disabled'}>↩<small>Undo</small></button>
+            <button type="button" class="key-btn k-undo" data-undo-ball="${esc(activeMatch.id)}" ${canUndoBall ? '' : 'disabled'}>↩<small>Undo</small></button>
           </div>
 
           <div class="scorer-actions">
@@ -456,7 +493,7 @@ export function renderAdminMatches(state) {
   const renderActionButtons = (m, fullClass = '') => `
     ${m.status === 'upcoming' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-start-match="${esc(m.id)}">▶ Start</button>` : ''}
     ${m.status === 'live' ? `<button type="button" class="btn btn-primary btn-sm ${fullClass}" data-score-match="${esc(m.id)}">Score Live</button>` : ''}
-    ${m.status === 'completed' ? `<button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁 View</button>` : ''}
+    ${m.status === 'completed' ? `<button type="button" class="btn btn-secondary btn-sm ${fullClass}" data-score-match="${esc(m.id)}" title="Open in Scorer / Undo Last Ball">↩ Undo</button><button type="button" class="btn btn-ghost btn-sm" data-open-match="${esc(m.id)}" title="View Scorecard">👁 View</button>` : ''}
     <button type="button" class="btn btn-secondary btn-sm" data-open-manual="${esc(m.id)}" title="Manual Scorecard">Card</button>
     <button type="button" class="btn btn-ghost btn-sm" data-edit-match="${esc(m.id)}" title="Edit Match">✏️</button>
     <button type="button" class="btn btn-danger btn-sm" data-delete-match="${esc(m.id)}" title="Delete Match">🗑</button>
