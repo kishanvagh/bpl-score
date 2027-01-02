@@ -25,13 +25,6 @@ export function renderAdminLogin(store) {
           <div id="adminLoginError" style="color:#fca5a5;font-size:0.82rem;margin-bottom:12px;display:none;"></div>
           <button type="submit" class="btn btn-gold" style="width:100%;padding:11px;">Unlock Admin Panel</button>
         </form>
-        ${
-          store.isDefaultPin
-            ? `<div class="alert-banner alert-warn" style="margin:16px 0 0;text-align:left;font-size:0.78rem;">
-                 <span>Default PIN is <code>bpl2026</code>. You can change it anytime inside <strong>Settings</strong>.</span>
-               </div>`
-            : ''
-        }
         <button type="button" class="btn btn-ghost btn-sm" style="margin-top:16px;" data-nav="view/live">← Back to View Panel</button>
       </div>
     </div>
@@ -713,7 +706,7 @@ export function renderAdminSettings(state, store) {
           <form id="changePinForm" class="form-grid">
             <div class="form-group full">
               <label class="form-label">Current PIN</label>
-              <input class="input" type="password" name="currentPin" required placeholder="${store.isDefaultPin ? 'Default: bpl2026' : 'Enter current PIN'}" />
+              <input class="input" type="password" name="currentPin" required placeholder="Enter current PIN" />
             </div>
             <div class="form-group full">
               <label class="form-label">New PIN (min 4 characters)</label>

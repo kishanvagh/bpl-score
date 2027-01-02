@@ -2,10 +2,46 @@
 import { createSeedState } from './seed.js';
 
 const LOCAL_STATE_KEY = 'bpl_turf_tournament_state_v1';
-const LOCAL_PIN_KEY = 'bpl_turf_admin_pin_v1';
-const TOKEN_KEY = 'bpl_turf_admin_token_v1';
-const AUTH_VER_KEY = 'bpl_turf_admin_auth_ver_v1';
-const DEFAULT_PIN = 'bpl2026';
+const TOKEN_KEY = 'bpl_turf_admin_token_v2';
+const AUTH_VER_KEY = 'bpl_turf_admin_auth_ver_v2';
+const SESSION_EPOCH_KEY = 'bpl_session_epoch_v2';
+const LEGACY_STORAGE_KEYS = [
+  'bpl_turf_admin_token_v1',
+  'bpl_turf_admin_auth_ver_v1',
+  'bpl_turf_admin_pin_v1'
+];
+
+function purgeLegacyAuthKeys() {
+  try {
+    for (const k of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(k);
+    }
+    sessionStorage.removeItem('bpl_local_admin');
+  } catch (_) {}
+}
+
+function runSessionEpochReset() {
+  purgeLegacyAuthKeys();
+  try {
+    if (localStorage.getItem(SESSION_EPOCH_KEY) !== '1') {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(AUTH_VER_KEY);
+      localStorage.removeItem(LOCAL_STATE_KEY);
+      localStorage.setItem(SESSION_EPOCH_KEY, '1');
+    }
+  } catch (_) {}
+}
+
+// Run immediately so every browser clears old sessions/fallback PIN state on first load
+runSessionEpochReset();
+
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key) || '';
+  } catch (_) {
+    return '';
+  }
+}
 
 function apiUrl(path) {
   const base = (window.BPL_CONFIG?.API_BASE || '').trim().replace(/\/+$/, '');
@@ -18,9 +54,9 @@ export const store = {
   storage: 'unknown', // 'mongodb' | 'file' | 'browser'
   connected: false,
   isAdmin: false,
-  isDefaultPin: true,
-  token: localStorage.getItem(TOKEN_KEY) || '',
-  authVersion: Number(localStorage.getItem(AUTH_VER_KEY)) || 0,
+  isDefaultPin: false,
+  token: readStorage(TOKEN_KEY),
+  authVersion: Number(readStorage(AUTH_VER_KEY)) || 0,
   listeners: new Set(),
   authLockedListeners: new Set(),
   eventSource: null,
@@ -44,9 +80,11 @@ export const store = {
     this.isAdmin = false;
     this.token = '';
     this.authVersion = 0;
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(AUTH_VER_KEY);
-    sessionStorage.removeItem('bpl_local_admin');
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(AUTH_VER_KEY);
+    } catch (_) {}
+    purgeLegacyAuthKeys();
     if (wasAdmin && notify && reason) {
       for (const fn of this.authLockedListeners) {
         try {
@@ -112,6 +150,9 @@ export const store = {
       this.mode = 'server';
       this.storage = health.storage || 'file';
       this.isDefaultPin = Boolean(health.isDefaultPin);
+      if (health.authVersion && this.token) {
+        this.checkServerAuthVersion(health.authVersion, '');
+      }
 
       // Load or seed state
       const stateRes = await fetch(apiUrl('/api/state'), { cache: 'no-cache' });
@@ -170,10 +211,11 @@ export const store = {
       } catch (e) {
         this.state = createSeedState();
       }
-      this.isDefaultPin = !localStorage.getItem(LOCAL_PIN_KEY);
-      if (sessionStorage.getItem('bpl_local_admin') === '1') {
-        this.isAdmin = true;
-      }
+      this.isDefaultPin = false;
+      this.isAdmin = false;
+      this.token = '';
+      this.authVersion = 0;
+      purgeLegacyAuthKeys();
     }
     this.emit();
     return this.state;
@@ -380,14 +422,7 @@ export const store = {
       return true;
     }
 
-    const stored = localStorage.getItem(LOCAL_PIN_KEY) || DEFAULT_PIN;
-    if (clean !== stored) {
-      throw new Error('Incorrect Admin PIN');
-    }
-    this.isAdmin = true;
-    sessionStorage.setItem('bpl_local_admin', '1');
-    this.emit();
-    return true;
+    throw new Error('Cannot connect to server. Please check your internet connection and reload the page.');
   },
 
   async logout() {
@@ -419,13 +454,7 @@ export const store = {
       this.forceLockAdmin('', { notify: false });
       return true;
     }
-    const stored = localStorage.getItem(LOCAL_PIN_KEY) || DEFAULT_PIN;
-    if (currentPin !== stored) throw new Error('Current PIN is incorrect');
-    if (String(newPin).length < 4) throw new Error('New PIN must be at least 4 characters');
-    localStorage.setItem(LOCAL_PIN_KEY, String(newPin));
-    this.isDefaultPin = false;
-    this.forceLockAdmin('', { notify: false });
-    return true;
+    throw new Error('Cannot connect to server. Please check your internet connection and reload the page.');
   },
 
   async resetDemoData() {

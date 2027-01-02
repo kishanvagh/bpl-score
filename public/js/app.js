@@ -16,7 +16,7 @@ import {
   uid,
   undoLastBall
 } from './engine.js';
-import { store } from './store.js';
+import { store } from './store.js?v=32';
 import {
   esc,
   renderFullScorecard,
@@ -32,7 +32,7 @@ import {
   renderAdminScorer,
   renderAdminSettings,
   renderAdminTeams
-} from './admin.js';
+} from './admin.js?v=32';
 
 const TEAM_COLORS = [
   '#10b981', '#f59e0b', '#38bdf8', '#f43f5e',
