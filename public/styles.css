@@ -1459,42 +1459,6 @@ table.data-table tr.qualify-cut td {
   font-size: 0.85rem;
 }
 
-/* Full-screen public home photo mode (active only on /, never on /admin) */
-body.home-locked {
-  background: #000000;
-  overflow: hidden;
-  padding: 0 !important;
-}
-body.home-locked .topbar,
-body.home-locked .footer,
-body.home-locked .mobile-bottom-nav,
-body.home-locked .toast-stack {
-  display: none !important;
-}
-body.home-locked .container {
-  max-width: none;
-  padding: 0;
-  margin: 0;
-}
-.home-only-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-  background: #000000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-}
-.home-only-img {
-  max-width: 100%;
-  max-height: 100dvh;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  display: block;
-}
-
 /* ================= CRICBUZZ LIVE OVERVIEW & MATCH CENTER TABS ================= */
 .live-ov-grid {
   display: grid;

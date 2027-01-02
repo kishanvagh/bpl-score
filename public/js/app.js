@@ -272,27 +272,8 @@ function updateChrome() {
   bindCommonNav(mobileNavEl);
 }
 
-// Set true to show ONLY /home-notice.jpg on the public URL (/); /admin stays fully accessible
-const SHOW_PUBLIC_PHOTO_ONLY = true;
-
-function renderPublicPhotoOnly(root) {
-  document.body.classList.add('home-locked');
-  document.title = 'BPL 2027';
-  root.innerHTML = `
-    <div class="home-only-screen">
-      <img class="home-only-img" src="/home-notice.jpg?v=1" alt="Notice to all BPL players" />
-    </div>
-  `;
-}
-
 function render() {
   const root = document.getElementById('appRoot');
-  if (SHOW_PUBLIC_PHOTO_ONLY && ui.panel !== 'admin') {
-    renderPublicPhotoOnly(root);
-    return;
-  }
-  document.body.classList.remove('home-locked');
-
   const st = store.state;
   if (!st) return;
 
@@ -1954,8 +1935,4 @@ store.subscribe(() => {
 });
 
 parseHash();
-if (SHOW_PUBLIC_PHOTO_ONLY && ui.panel !== 'admin') {
-  renderPublicPhotoOnly(document.getElementById('appRoot'));
-} else {
-  store.init();
-}
+store.init();
